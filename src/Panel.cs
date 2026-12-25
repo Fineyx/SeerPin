@@ -10,7 +10,7 @@ namespace SeerPin
         int hover=-1;
         const int Header=46, Gap=5, Pad=11;
         static readonly Color ActiveColor=Color.FromArgb(82,236,175);
-        static readonly Color SeenColor=Color.FromArgb(116,184,255);
+        static readonly Color SeenColor=Color.FromArgb(255,196,72);
         static readonly Color DeadColor=Color.FromArgb(255,123,130);
         int CardHeight {get {return (int)Math.Round(WidthPerCard*158/128.0);}}
         int InfoBar { get { return infoName!=null ? 38 : 0; } }
@@ -261,6 +261,17 @@ namespace SeerPin
             int count=tracker.Appearances[i];
             bool seen=!c.Banned && count>0 && !dead;
             Color accent=active?ActiveColor:SeenColor;
+            // Border tiers distinguish appeared cards from untouched candidates:
+            // active = thick mint, seen alive = thick gold, appeared then died = coral,
+            // dead without recorded appearance = muted red, never appeared = dim thin.
+            Color frameColor=Theme.Border; float frameWidth=1.4f;
+            if(active) { frameColor=ActiveColor; frameWidth=3.2f; }
+            else if(seen) { frameColor=SeenColor; frameWidth=3f; }
+            else if(dead)
+            {
+                frameColor=count>0?DeadColor:Color.FromArgb(148,76,86);
+                frameWidth=count>0?2.4f:1.8f;
+            }
             using (var path=Theme.Path(box,6))
             {
                 GraphicsState state=g.Save(); g.SetClip(path);
@@ -289,8 +300,8 @@ namespace SeerPin
                     Theme.Text(g,label,new Rectangle(box.X,box.Y,width,height),Theme.Base,12,false,true);
                 }
                 g.Restore(state);
-                if(hover==i || active || seen)
-                    using(Pen p=new Pen(hover==i?Theme.Light:accent,active?2.7f:2f))g.DrawPath(p,path);
+                using(Pen p=new Pen(hover==i?Theme.Light:frameColor,hover==i?Math.Max(2.2f,frameWidth):frameWidth))
+                    g.DrawPath(p,path);
             }
         }
     }
