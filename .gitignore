@@ -12,6 +12,7 @@
 *.bmp
 *.webp
 !docs/preview.png
+!/assets/ray.png
 *.xml
 *.ini
 *.log
