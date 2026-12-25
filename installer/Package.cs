@@ -128,27 +128,42 @@ namespace SeerPin.Installer
             CheckPath(path);
             if(!create && !File.Exists(path)) return;
             if(create) Directory.CreateDirectory(Path.GetDirectoryName(path));
-            dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
+            string step="启动 WScript.Shell";
+            object shellObject=null,linkObject=null;
             try
             {
-                dynamic link=shell.CreateShortcut(path);
-                try
+                shellObject=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
+                dynamic shell=shellObject;
+                step="读取快捷方式";
+                linkObject=shell.CreateShortcut(path);
+                dynamic link=linkObject;
+                if(File.Exists(path))
                 {
-                    if(File.Exists(path))
-                    {
-                        if(!String.Equals((string)link.TargetPath,AppPath,StringComparison.OrdinalIgnoreCase)) return;
-                        if(!create) File.Delete(path);
-                        return;
-                    }
-                    link.TargetPath=AppPath;
-                    link.WorkingDirectory=Root;
-                    link.IconLocation=AppPath+",0";
-                    link.Description="赛尔号巅峰之战 BP 阵容悬浮窗";
-                    link.Save();
+                    step="读取已有快捷方式";
+                    if(!String.Equals((string)link.TargetPath,AppPath,StringComparison.OrdinalIgnoreCase)) return;
+                    if(!create) File.Delete(path);
+                    return;
                 }
-                finally { Marshal.FinalReleaseComObject(link); }
+                step="设置快捷方式目标";
+                link.TargetPath=AppPath;
+                step="设置快捷方式工作目录";
+                link.WorkingDirectory=Root;
+                step="设置快捷方式图标";
+                link.IconLocation=AppPath+",0";
+                step="设置快捷方式说明";
+                link.Description="赛尔号巅峰之战 BP 阵容悬浮窗";
+                step="保存快捷方式";
+                link.Save();
             }
-            finally { Marshal.FinalReleaseComObject(shell); }
+            catch(Exception e)
+            {
+                throw new IOException("快捷方式操作失败（"+step+"）："+e.Message,e);
+            }
+            finally
+            {
+                if(linkObject!=null) Marshal.FinalReleaseComObject(linkObject);
+                if(shellObject!=null) Marshal.FinalReleaseComObject(shellObject);
+            }
         }
 
         private void Register(bool install,bool desktop)
