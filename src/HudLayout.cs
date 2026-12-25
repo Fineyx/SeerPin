@@ -99,8 +99,14 @@ namespace SeerPin
         {
             if(hp.Width<55 || face.Width<24 || face.Right>data.Width || face.Top<0) return 0;
             int height=hp.Height, center=hp.Y+height/2;
-            int limit=Math.Max(3,face.Width/5);
-            int pad=Math.Max(3,(int)Math.Round(height*.84));
+            // The top HUD can sit higher than a proportional estimate when the
+            // game client is short or its top edge is clipped. Search a wider
+            // vertical band around the estimate; OnStrip still rejects rows
+            // that lack a uniform interior band with contrasting outer edges.
+            int limit=Math.Max(3,face.Width/3);
+            // Step beyond the full estimated bar height so the contrast check
+            // always samples outside the gauge even when the bar is thin.
+            int pad=Math.Max(4,height);
             int step=data.Stride*pad, thin=data.Stride*3;
             int y0=Math.Max(pad,center-limit),y1=Math.Min(data.Height-pad-1,center+limit);
             int x0=hp.Right-limit-2,x1=Math.Min(data.Width-1,hp.Right+limit);

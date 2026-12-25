@@ -122,7 +122,10 @@ namespace SeerPin
                     int want=string.IsNullOrEmpty(exp)?6:int.Parse(exp);
                     check(got==want,"real screenshot turn count expected "+want+" got "+got);
                     Rectangle faceBar,hpBar;
-                    check(Battle.GetRegions(shot,new Profile(),out faceBar,out hpBar) && Battle.ReadBar(shot,hpBar)==Vital.Filled,"real screenshot opponent gauge reads Filled");
+                    string barExpect=Environment.GetEnvironmentVariable("SEERPIN_TEST_TURN_BAR");
+                    Vital wantBar=barExpect=="Empty" ? Vital.Empty : Vital.Filled;
+                    check(Battle.GetRegions(shot,new Profile(),out faceBar,out hpBar) && Battle.ReadBar(shot,hpBar)==wantBar,
+                        "real screenshot opponent gauge reads "+wantBar);
                     Console.WriteLine("Real turn screenshot count: "+got+" (expected "+want+")");
                 }
             }
@@ -196,6 +199,17 @@ namespace SeerPin
             check(t.Dead[0],"matrix: ordinary re-entry without revive evidence stays grey after 2 frames");
             t.Observe(live,30300); t.Observe(live,30450);
             check(!t.Dead[0],"matrix: ordinary re-entry unmarks after 4 live frames");
+
+            // 3-pet mode with small icons: two fast KOs with no empty-bar frame
+            // sampled, only the icon row dropping 3 -> 2 -> 1.
+            var gone=new Reading { Face=new Match { Index=-1 }, Bar=Vital.Unknown, Health=Vital.Unknown };
+            var m=new DeathTracker();
+            m.Observe(Face(0,Vital.Filled),0,3); m.Observe(Face(0,Vital.Filled),150,3);
+            m.Observe(gone,300,3); m.Observe(gone,450,2); m.Observe(gone,600,2);
+            check(m.Dead[0] && m.Count==1,"3-pet mode: icon drop marks first death");
+            m.Observe(Face(1,Vital.Filled),750,2); m.Observe(Face(1,Vital.Filled),900,2);
+            m.Observe(gone,1050,2); m.Observe(gone,1200,1); m.Observe(gone,1350,1);
+            check(m.Dead[0] && m.Dead[1] && m.Count==2,"3-pet mode: icon drop marks second death");
         }
     }
 }

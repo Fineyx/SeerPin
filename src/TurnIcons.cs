@@ -12,6 +12,14 @@ namespace SeerPin
         // Measured on 1600x939: right group centres x=862.2 + k*20.84 (y core 125..140).
         private const double BaseInner=62.2, BasePitch=20.84, BaseY=131.0, BaseH=939.0;
 
+        // Lit-pixel counts shrink with the square of the render scale. Keep the
+        // gate proportional so a small game window with fewer surviving icons
+        // is still recognised.
+        private static double Gate(double scale)
+        {
+            return Math.Max(30,85*scale*scale);
+        }
+
         private static int Glow(byte* px)
         {
             int b=px[0], g=px[1], r=px[2];
@@ -63,7 +71,7 @@ namespace SeerPin
                 int bestY=baseY, bestScore=0;
                 double bestInner=baseInner, bestPitch=basePitch;
                 // Coarse vertical band around the turn-counter icons (handles title bars / offsets).
-                int yStart=Math.Max(10,(int)Math.Round(BaseY*0.60*scale)), yEnd=Math.Min(h-12,(int)Math.Round(BaseY*1.60*scale));
+                int yStart=Math.Max(10,(int)Math.Round(BaseY*0.45*scale)), yEnd=Math.Min(h-12,(int)Math.Round(BaseY*1.70*scale));
                 for(int y=yStart;y<=yEnd;y+=3)
                 {
                     for(int io=-3;io<=3;io++)
@@ -107,7 +115,7 @@ namespace SeerPin
                     int half=(int)Math.Max(6,Math.Round(9.5*foundScale)), vhalf=(int)Math.Max(8,Math.Round(14*foundScale));
                     found[k]=new Rectangle(bestX-half,bestY-vhalf,half*2,vhalf*2);
                 }
-                if(maxGlow<85) return false;
+                if(maxGlow<Gate(scale)) return false;
                 icons=found;
                 return true;
             }
@@ -125,8 +133,10 @@ namespace SeerPin
         internal static int CountFromIcons(Bitmap frame,Rectangle[] icons)
         {
             if(frame==null || icons==null || icons.Length!=6) return -1;
-            double measuredPitch=Math.Abs(icons[1].X-icons[0].X);
-            double scale=measuredPitch>8 ? measuredPitch/BasePitch : frame.Height/BaseH;
+            // Use the same render scale as Locate. Deriving scale from the pitch
+            // of two boxes is noisy: a +-3 px jitter on a small 15 px pitch can
+            // inflate the gate above the brightest icon's own glow.
+            double scale=frame.Height/BaseH;
             var scores=new int[6];
             PixelFormat format=Image.GetPixelFormatSize(frame.PixelFormat)==32 ? frame.PixelFormat : PixelFormat.Format32bppRgb;
             BitmapData data=frame.LockBits(new Rectangle(0,0,frame.Width,frame.Height),ImageLockMode.ReadOnly,format);
@@ -141,8 +151,8 @@ namespace SeerPin
             // Works whether 1 or all 6 pets remain; cap keeps an over-bright artefact harmless.
             int reference=0;
             for(int k=0;k<6;k++) if(scores[k]>reference) reference=scores[k];
-            if(reference<85) return -1;
-            double threshold=Math.Max(26,Math.Min(62,reference*0.46));
+            if(reference<Gate(scale)) return -1;
+            double threshold=Math.Max(26*scale*scale,Math.Min(62*scale*scale,reference*0.46));
             int alive=0;
             for(int k=0;k<6;k++)
                 if(scores[k]>=threshold) alive++;
