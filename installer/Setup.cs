@@ -7,8 +7,8 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyProduct("SeerPin")]
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.3.1.0")]
+[assembly: AssemblyFileVersion("1.3.1.0")]
 #if UNINSTALL
 [assembly: AssemblyTitle("卸载巅峰阵容钉")]
 #else
@@ -72,11 +72,15 @@ namespace SeerPin.Installer
         private Package package;
         private static readonly Color Navy=Color.FromArgb(16,23,37), Muted=Color.FromArgb(170,187,209),
             Light=Color.FromArgb(237,242,252), Mint=Color.FromArgb(91,229,203), Slate=Color.FromArgb(39,53,75);
-        private readonly Label heading,subtitle,hint,folderLabel;
+        private readonly Label heading,subtitle,hint;
         private readonly CheckBox desktop;
         private readonly Button proceed,cancel;
-#if !UNINSTALL
+#if UNINSTALL
+        private readonly Label folderLabel;
+#else
+        private readonly TextBox folderBox;
         private Button change;
+        private string migrateFrom="";
         private bool blocked;
 #endif
         private bool complete;
@@ -97,13 +101,25 @@ namespace SeerPin.Installer
             AddText("SEERPIN     /     "+Package.Version,26,17,454,24,9f,true,Mint);
             heading=AddText("",24,47,460,42,19f,true,Light);
             subtitle=AddText("",26,94,458,30,10f,false,Muted);
-            folderLabel=AddText(package.Root,27,133,362,41,9.5f,false,Light);
+#if UNINSTALL
+            folderLabel=AddText(package.Root,27,133,456,38,9.5f,false,Light);
             folderLabel.BackColor=Slate;
             folderLabel.Padding=new Padding(10,0,10,0);
             folderLabel.AutoEllipsis=true;
-#if !UNINSTALL
-            change=AddButton("更改位置…",397,Slate,Light);
-            change.Bounds=new Rectangle(397,137,86,33);
+#else
+            folderBox=new TextBox { Bounds=new Rectangle(27,135,362,34),Text=package.Root,
+                BackColor=Slate,ForeColor=Light,BorderStyle=BorderStyle.FixedSingle,
+                Font=new Font("Microsoft YaHei UI",9.5f),AutoSize=false };
+            folderBox.Leave+=delegate { ApplyFolder(folderBox.Text); };
+            folderBox.KeyDown+=delegate(object sender,KeyEventArgs e)
+            {
+                if(e.KeyCode!=Keys.Enter) return;
+                e.SuppressKeyPress=true;
+                ApplyFolder(folderBox.Text);
+            };
+            Controls.Add(folderBox);
+            change=AddButton("浏览…",397,Slate,Light);
+            change.Bounds=new Rectangle(397,135,86,34);
             change.Font=new Font("Microsoft YaHei UI",9f,FontStyle.Regular);
             change.Click+=delegate { ChooseFolder(); };
 #endif
@@ -126,7 +142,7 @@ namespace SeerPin.Installer
 #else
             Text=heading.Text=(package.Installed?"更新":"安装")+Package.Title;
             subtitle.Text="仅为当前 Windows 用户安装，并添加开始菜单快捷方式。";
-            hint.Text="保留已有设置。安装前请退出正在运行的阵容钉。";
+            hint.Text="路径可直接输入或点「浏览…」更改；安装前请退出阵容钉。";
             proceed.Text=package.Installed ? "更新安装" : "开始安装";
 #endif
             ResumeLayout(true);
@@ -167,18 +183,33 @@ namespace SeerPin.Installer
         private void ApplyFolder(string folder)
         {
             string message;
-            if(!Package.Acceptable(folder,out message)) { hint.Text=message; return; }
+            if(!Package.Acceptable(folder,out message))
+            {
+                hint.Text=message;
+                blocked=true;
+                proceed.Enabled=false;
+                return;
+            }
             package=Package.At(folder);
-            folderLabel.Text=package.Root;
+            if(!String.Equals(folderBox.Text,package.Root,StringComparison.Ordinal)) folderBox.Text=package.Root;
             string current=Package.RegistryLocation();
-            blocked=current.Length>0 &&
-                !String.Equals(Path.GetFullPath(current),package.Root,StringComparison.OrdinalIgnoreCase);
+            migrateFrom=current.Length>0 &&
+                !String.Equals(Path.GetFullPath(current),package.Root,StringComparison.OrdinalIgnoreCase) ? current : "";
+            blocked=false;
             Text=heading.Text=(package.Installed?"更新":"安装")+Package.Title;
             desktop.Checked=!package.Installed || package.HasDesktopLink;
-            hint.Text=blocked?"已安装在 "+current+"。如需更换位置，请先从 Windows 设置卸载旧版本。"
-                :"保留已有设置。安装前请退出正在运行的阵容钉。";
+            if(migrateFrom.Length>0)
+            {
+                subtitle.Text="安装后将迁移到新位置，并移除旧位置的程序文件。";
+                hint.Text="原位置："+migrateFrom;
+            }
+            else
+            {
+                subtitle.Text="仅为当前 Windows 用户安装，并添加开始菜单快捷方式。";
+                hint.Text="路径可直接输入或点「浏览…」更改；安装前请退出阵容钉。";
+            }
             proceed.Text=package.Installed?"更新安装":"开始安装";
-            proceed.Enabled=!blocked;
+            proceed.Enabled=true;
         }
 #endif
         private void Run(object sender,EventArgs args)
@@ -201,6 +232,18 @@ namespace SeerPin.Installer
                     try { using(File.Open(package.AppPath,FileMode.Open,FileAccess.ReadWrite,FileShare.None)) {} }
                     catch(IOException) { throw new IOException("程序正在运行或文件被占用。请退出巅峰阵容钉后再试。"); }
                 }
+#if !UNINSTALL
+                if(migrateFrom.Length>0)
+                {
+                    string oldApp=Path.Combine(migrateFrom,Package.App);
+                    if(File.Exists(oldApp))
+                    {
+                        try { using(File.Open(oldApp,FileMode.Open,FileAccess.ReadWrite,FileShare.None)) {} }
+                        catch(IOException) { throw new IOException("旧位置的程序正在运行或文件被占用。请退出巅峰阵容钉后再试。"); }
+                        catch(UnauthorizedAccessException) { throw new IOException("无法访问旧位置的程序文件，请检查权限后重试。"); }
+                    }
+                }
+#endif
 #if UNINSTALL
                 package.Remove();
                 heading.Text="卸载完成";
@@ -208,10 +251,17 @@ namespace SeerPin.Installer
                 proceed.Text="完成";
                 cancel.Visible=false;
 #else
+                string keptOld="";
                 package.Install(desktop.Checked);
+                if(migrateFrom.Length>0)
+                {
+                    try { Package.At(migrateFrom).RemoveFiles(); migrateFrom=""; }
+                    catch(Exception) { keptOld=migrateFrom; }
+                }
                 heading.Text="安装完成";
                 subtitle.Text="进入赛尔号巅峰之战的 BP 界面后，程序将自动识别对手阵容。";
-                hint.Text="可从开始菜单启动，在 Windows 设置的“已安装的应用”中卸载。";
+                hint.Text=keptOld.Length>0 ? "旧位置有文件未能移除，可手动删除："+keptOld
+                    :"可从开始菜单启动，在 Windows 设置的“已安装的应用”中卸载。";
                 proceed.Text="启动阵容钉";
                 cancel.Text="关闭";
 #endif

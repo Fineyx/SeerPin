@@ -41,7 +41,7 @@ namespace SeerPin.Installer
     // Only these three fixed filenames can be changed. The user profile lives elsewhere.
     internal sealed class Package
     {
-        internal const string Title="巅峰阵容钉", Version="1.3.0";
+        internal const string Title="巅峰阵容钉", Version="1.3.1";
         internal const string App=Title+".exe", Helper="SeerPin.Uninstall.exe";
         private const string Receipt="SeerPin.receipt";
         private const string Key=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\SeerPin";
@@ -228,11 +228,17 @@ namespace SeerPin.Installer
                 {
                     step="读取已有快捷方式";
                     ((IPersistFile)link).Load(path,0);
-                    var existing=new StringBuilder(1024);
-                    link.GetPath(existing,existing.Capacity,IntPtr.Zero,4);
-                    if(!String.Equals(existing.ToString(),AppPath,StringComparison.OrdinalIgnoreCase)) return;
-                    if(!create) File.Delete(path);
-                    return;
+                    string existing=LinkTarget(link);
+                    bool ours=String.Equals(Path.GetFileName(existing),App,StringComparison.OrdinalIgnoreCase);
+                    if(!create)
+                    {
+                        // Remove links that point at this app wherever it used to live.
+                        if(String.Equals(existing,AppPath,StringComparison.OrdinalIgnoreCase) || ours) File.Delete(path);
+                        return;
+                    }
+                    if(String.Equals(existing,AppPath,StringComparison.OrdinalIgnoreCase)) return;
+                    // Leave unrelated shortcuts alone; retarget a link that follows an older copy.
+                    if(!ours) return;
                 }
                 step="设置快捷方式目标";
                 link.SetPath(AppPath);
@@ -254,15 +260,30 @@ namespace SeerPin.Installer
                 if(linkObject!=null) Marshal.FinalReleaseComObject(linkObject);
             }
         }
+        private static string LinkTarget(IShellLinkW link)
+        {
+            var target=new StringBuilder(1024);
+            link.GetPath(target,target.Capacity,IntPtr.Zero,4);
+            return target.ToString();
+        }
+        private static string LinkTarget(string path)
+        {
+            object linkObject=null;
+            try
+            {
+                IShellLinkW link=(IShellLinkW)new ShellLink();
+                linkObject=link;
+                ((IPersistFile)link).Load(path,0);
+                return LinkTarget(link);
+            }
+            finally
+            {
+                if(linkObject!=null) Marshal.FinalReleaseComObject(linkObject);
+            }
+        }
 
         private void Register(bool install,bool desktop)
         {
-            using(RegistryKey previous=Registry.CurrentUser.OpenSubKey(Key))
-            {
-                if(previous!=null && !String.Equals((string)previous.GetValue("InstallLocation"),Root,StringComparison.OrdinalIgnoreCase))
-                    throw new IOException("已发现另一处同名的安装记录，未覆盖。如需更换位置，请先卸载旧版本。");
-            }
-
             string startLink=Path.Combine(UserFolder(Environment.SpecialFolder.Programs),Title+".lnk");
             string deskLink=DesktopLink;
             CheckPath(startLink);
@@ -298,6 +319,29 @@ namespace SeerPin.Installer
                 else if(!File.Exists(deskLink)) WriteOne(deskLink,previousDesk);
                 throw;
             }
+        }
+
+        // Used when the installer moves an existing copy to a new folder: the
+        // old owned files are verified against their receipt, then removed.
+        internal void RemoveFiles()
+        {
+            var old=Snapshot();
+            for(int i=0;i<owned.Length;i++)
+            {
+                if(!File.Exists(owned[i])) continue;
+                try { using(File.Open(owned[i],FileMode.Open,FileAccess.ReadWrite,FileShare.None)) {} }
+                catch(IOException) { throw new IOException("旧位置的文件正在使用，未能移除："+owned[i]); }
+                catch(UnauthorizedAccessException) { throw new IOException("旧位置的文件未能移除："+owned[i]); }
+            }
+            for(int i=owned.Length-1;i>=0;i--)
+            {
+                CheckPath(owned[i]);
+                if(File.Exists(owned[i])) File.Delete(owned[i]);
+            }
+            // Non-recursive delete succeeds only if no unrelated content is present.
+            try { Directory.Delete(Root,false); }
+            catch(IOException) {}
+            catch(UnauthorizedAccessException) {}
         }
 
 #if UNINSTALL
@@ -364,6 +408,32 @@ namespace SeerPin.Installer
                 try { p.Apply(files[0],files[1],null); return 15; }
                 catch(IOException) {}
                 if(File.ReadAllText(p.AppPath)!="other") return 16;
+
+                // Relocating: the new folder takes over the shortcut and the old owned files are removed.
+                string previous=Path.Combine(Path.GetTempPath(),"SeerPinCheck-"+Guid.NewGuid().ToString("N"));
+                string second=Path.Combine(Path.GetTempPath(),"SeerPinCheck-"+Guid.NewGuid().ToString("N"));
+                var oldCopy=new Package(previous);
+                var newCopy=new Package(second);
+                try
+                {
+                    oldCopy.Apply(files[0],files[1],null);
+                    oldCopy.Shortcut(link,true);
+                    newCopy.Apply(files[0],files[1],null);
+                    newCopy.Shortcut(link,true);
+                    if(!String.Equals(LinkTarget(link),newCopy.AppPath,StringComparison.OrdinalIgnoreCase)) return 25;
+                    oldCopy.RemoveFiles();
+                    if(File.Exists(oldCopy.AppPath) || File.Exists(oldCopy.UninstallPath) || oldCopy.Installed) return 26;
+                    if(Directory.Exists(oldCopy.Root)) return 27;
+                    if(!File.Exists(newCopy.AppPath) || !File.Exists(newCopy.UninstallPath)) return 28;
+                }
+                finally
+                {
+                    foreach(string path in oldCopy.owned) if(File.Exists(path)) File.Delete(path);
+                    foreach(string path in newCopy.owned) if(File.Exists(path)) File.Delete(path);
+                    if(File.Exists(link)) File.Delete(link);
+                    if(Directory.Exists(previous)) Directory.Delete(previous,true);
+                    if(Directory.Exists(second)) Directory.Delete(second,true);
+                }
                 return 0;
             }
             catch(Exception e)

@@ -6,8 +6,8 @@ using System.Reflection;
 
 [assembly: AssemblyTitle("巅峰阵容钉")]
 [assembly: AssemblyDescription("赛尔号 PC 对方 BP 阵容悬浮窗")]
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.3.1.0")]
+[assembly: AssemblyFileVersion("1.3.1.0")]
 [assembly: AssemblyProduct("SeerPin")]
 
 namespace SeerPin
