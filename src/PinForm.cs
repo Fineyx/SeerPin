@@ -211,7 +211,10 @@ namespace SeerPin
                         else if(read)
                         {
                             obs.Reading=Battle.Read(obs.Frame,current,snapshot);
-                            if(snapshot.HasTeam)
+                            // Automatic remaining-pet count from the turn-counter icons;
+                            // a manually calibrated meter is only a fallback.
+                            obs.Remaining=TurnIcons.ReadCount(obs.Frame);
+                            if(obs.Remaining<0 && snapshot.HasTeam)
                                 obs.Remaining=TeamMeter.Read(obs.Frame,snapshot.Team.Fit(obs.Frame.Size),snapshot.TeamBaseline);
                             obs.Measured=true;
                         }
@@ -485,7 +488,7 @@ namespace SeerPin
             menu.Opening+=delegate {
                 pauseItem.Text=demo?"结束示例，返回原面板":paused?"继续自动识别":"暂停自动识别";
                 demoItem.Enabled=clearItem.Enabled=!demo;
-                teamItem.Text="剩余精灵标记辅助判断"+(profile.HasTeam?"  ·  "+profile.TeamBaseline[0]+" 枚":"  ·  关");
+                teamItem.Text="剩余精灵数量辅助"+(profile.HasTeam?"  ·  自动+手动兜底":"  ·  自动");
                 menu.Items["hide"].Enabled=registered[3];
                 lockItem.Enabled=registered[4];
                 screenItem.Text=profile.ForceScreen?"✓  强制前台取景":"强制前台取景";

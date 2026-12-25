@@ -114,12 +114,15 @@ namespace SeerPin
         private long lostSince=-1;
         private int stableCount=-1, meterSample=-1, meterFrames;
         private int pendingSlot=-1;
-        private long meterSeen=-1, pendingAt=-1, decreaseAt=-1;
+        private long meterSeen=-1, pendingAt=-1, decreaseAt=-1, reviveAt=-1;
+        private readonly long[] deadAt=new long[12];
+        internal DeathTracker() { for(int i=0;i<deadAt.Length;i++) deadAt[i]=-1; }
         internal int Count { get { int total=0; foreach(bool b in Dead) if(b) ++total; return total; } }
         internal int SeenCount { get { int total=0; foreach(int n in Appearances) if(n>0) ++total; return total; } }
         internal void ClearDeaths()
         {
             Array.Clear(Dead,0,12); Array.Clear(Manual,0,12);
+            for(int i=0;i<deadAt.Length;i++) deadAt[i]=-1;
             Forget();
         }
         internal void Reset()
@@ -133,7 +136,7 @@ namespace SeerPin
             ForgetFace();
             pendingSlot=stableCount=meterSample=-1;
             meterFrames=0;
-            meterSeen=pendingAt=decreaseAt=-1;
+            meterSeen=pendingAt=decreaseAt=reviveAt=-1;
         }
         private void ForgetFace()
         {
@@ -164,12 +167,16 @@ namespace SeerPin
             if (stableCount!=count)
             {
                 decreaseAt=stableCount==count+1 ? now : -1;
+                // A lit turn icon going out then lighting again (or total count rising)
+                // means a pet came back from being dead. Never clear the current death
+                // from this alone: the revived pet may be another backline slot.
+                if (stableCount>=1 && count==stableCount+1) reviveAt=now;
                 stableCount=count;
             }
         }
-        private void MarkDead(int slot)
+        private void MarkDead(int slot,long now)
         {
-            Dead[slot]=true; pendingSlot=-1; decreaseAt=-1;
+            Dead[slot]=true; deadAt[slot]=now; pendingSlot=-1; decreaseAt=-1;
             if(Current==slot) Current=-1;
             if(previous==slot) confirmedLive=false;
         }
@@ -178,6 +185,7 @@ namespace SeerPin
             if (seenAt>=0 && now-seenAt>750) ForgetFace();
             if (now-pendingAt>1200) pendingSlot=-1;
             if (now-decreaseAt>450) decreaseAt=-1;
+            if (now-reviveAt>30000) reviveAt=-1;
             Vital bar=r.Bar==Vital.Unknown ? r.Health : r.Bar;
             bool valid=r.Face.Confident && r.Face.Index<Dead.Length && r.Health!=Vital.Unknown;
             if (valid && r.Health==Vital.Filled && r.Face.Index==pendingSlot)
@@ -185,7 +193,7 @@ namespace SeerPin
                 pendingSlot=-1; decreaseAt=-1;
             }
             ObserveMeter(remaining,now);
-            if (pendingSlot>=0 && decreaseAt>=0) MarkDead(pendingSlot);
+            if (pendingSlot>=0 && decreaseAt>=0) MarkDead(pendingSlot,now);
 
             // A fainted portrait may dim, grey out or be replaced before the empty
             // gauge is shown. An empty gauge that was confirmed live for the current
@@ -202,7 +210,7 @@ namespace SeerPin
                 pendingSlot=Current; pendingAt=now;
                 bool meterPresent=stableCount>=1 && now-meterSeen<=500;
                 long duration=now-emptySince;
-                if(decreaseAt>=0 || (emptyFrames>=3 && duration>=(meterPresent?550:220))) MarkDead(Current);
+                if(decreaseAt>=0 || (emptyFrames>=3 && duration>=(meterPresent?550:220))) MarkDead(Current,now);
                 return;
             }
 
@@ -214,7 +222,7 @@ namespace SeerPin
                 if (pendingSlot>=0 && confirmedLive && pendingSlot<Dead.Length && bar==Vital.Unknown)
                 {
                     if(lostFrames++==0) lostSince=now;
-                    if(lostFrames>=3 && now-lostSince>=220) MarkDead(pendingSlot);
+                    if(lostFrames>=3 && now-lostSince>=220) MarkDead(pendingSlot,now);
                 }
                 else { lostFrames=0; lostSince=-1; }
                 // Lost frames and changing animations are never evidence of death.
@@ -231,7 +239,15 @@ namespace SeerPin
                 emptyFrames=0;
                 ++liveFrames;
                 if(Manual[slot]) return;
-                if(Dead[slot] && liveFrames<4) return;
+                if(Dead[slot])
+                {
+                    int need=4;
+                    // In-place self-revive (refill within 5s of dying) or a revived pet
+                    // returning after a team-count increase both confirm faster.
+                    if((deadAt[slot]>=0 && now-deadAt[slot]<=5000) || (reviveAt>=0 && now-reviveAt<=30000))
+                        need=2;
+                    if(liveFrames<need) return;
+                }
                 if(liveFrames>=2)
                 {
                     Dead[slot]=false;
@@ -248,7 +264,7 @@ namespace SeerPin
                 bool meterPresent=stableCount>=1 && now-meterSeen<=500;
                 long duration=now-emptySince;
                 bool sustained=emptyFrames>=3 && duration>=(meterPresent?550:220);
-                if(decreaseAt>=0 || sustained) MarkDead(slot);
+                if(decreaseAt>=0 || sustained) MarkDead(slot,now);
             }
         }
     }

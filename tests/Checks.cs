@@ -314,6 +314,7 @@ namespace SeerPin
                         HudChecks.Run(src,grid,board,check);
                         TeamMeterChecks.Run(check);
                         InfoChecks.Run(check);
+                        TurnChecks.Run(check);
                         Sessions(src,grid,board);
                     }
                 }
