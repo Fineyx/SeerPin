@@ -29,7 +29,7 @@ namespace SeerPin.Installer
             Application.SetCompatibleTextRenderingDefault(false);
             try
             {
-                Package package=Package.ForUser();
+                Package package=Package.Current();
 #if UNINSTALL
                 // A running image cannot delete its own installed file. Run the confirmation
                 // dialog from TEMP instead. No shell script, elevation or scheduled task.
@@ -69,12 +69,16 @@ namespace SeerPin.Installer
 
     internal sealed class SetupWindow : Form
     {
-        private readonly Package package;
+        private Package package;
         private static readonly Color Navy=Color.FromArgb(16,23,37), Muted=Color.FromArgb(170,187,209),
             Light=Color.FromArgb(237,242,252), Mint=Color.FromArgb(91,229,203), Slate=Color.FromArgb(39,53,75);
-        private readonly Label heading,subtitle,hint;
+        private readonly Label heading,subtitle,hint,folderLabel;
         private readonly CheckBox desktop;
         private readonly Button proceed,cancel;
+#if !UNINSTALL
+        private Button change;
+        private bool blocked;
+#endif
         private bool complete;
         internal SetupWindow(Package product)
         {
@@ -93,10 +97,16 @@ namespace SeerPin.Installer
             AddText("SEERPIN     /     "+Package.Version,26,17,454,24,9f,true,Mint);
             heading=AddText("",24,47,460,42,19f,true,Light);
             subtitle=AddText("",26,94,458,30,10f,false,Muted);
-            Label folder=AddText(package.Root,27,133,454,41,9.5f,false,Light);
-            folder.BackColor=Slate;
-            folder.Padding=new Padding(10,0,10,0);
-            folder.AutoEllipsis=true;
+            folderLabel=AddText(package.Root,27,133,362,41,9.5f,false,Light);
+            folderLabel.BackColor=Slate;
+            folderLabel.Padding=new Padding(10,0,10,0);
+            folderLabel.AutoEllipsis=true;
+#if !UNINSTALL
+            change=AddButton("更改位置…",397,Slate,Light);
+            change.Bounds=new Rectangle(397,137,86,33);
+            change.Font=new Font("Microsoft YaHei UI",9f,FontStyle.Regular);
+            change.Click+=delegate { ChooseFolder(); };
+#endif
             desktop=new CheckBox { Bounds=new Rectangle(28,184,449,29),Text="创建桌面快捷方式",
                 Checked=!package.Installed || package.HasDesktopLink };
             Controls.Add(desktop);
@@ -138,6 +148,39 @@ namespace SeerPin.Installer
             Controls.Add(button);
             return button;
         }
+#if !UNINSTALL
+        // The chosen folder becomes the install root. The uninstaller and later
+        // updates find it again through the recorded InstallLocation.
+        private void ChooseFolder()
+        {
+            using(var picker=new FolderBrowserDialog())
+            {
+                picker.Description="选择安装文件夹，程序文件会直接放在这个文件夹中。";
+                picker.ShowNewFolderButton=true;
+                string parent=Path.GetDirectoryName(package.Root);
+                picker.SelectedPath=Directory.Exists(package.Root)?package.Root:
+                    Directory.Exists(parent)?parent:package.Root;
+                if(picker.ShowDialog(this)!=DialogResult.OK) return;
+                ApplyFolder(picker.SelectedPath);
+            }
+        }
+        private void ApplyFolder(string folder)
+        {
+            string message;
+            if(!Package.Acceptable(folder,out message)) { hint.Text=message; return; }
+            package=Package.At(folder);
+            folderLabel.Text=package.Root;
+            string current=Package.RegistryLocation();
+            blocked=current.Length>0 &&
+                !String.Equals(Path.GetFullPath(current),package.Root,StringComparison.OrdinalIgnoreCase);
+            Text=heading.Text=(package.Installed?"更新":"安装")+Package.Title;
+            desktop.Checked=!package.Installed || package.HasDesktopLink;
+            hint.Text=blocked?"已安装在 "+current+"。如需更换位置，请先从 Windows 设置卸载旧版本。"
+                :"保留已有设置。安装前请退出正在运行的阵容钉。";
+            proceed.Text=package.Installed?"更新安装":"开始安装";
+            proceed.Enabled=!blocked;
+        }
+#endif
         private void Run(object sender,EventArgs args)
         {
             proceed.Enabled=cancel.Enabled=false;
@@ -181,7 +224,12 @@ namespace SeerPin.Installer
                 if(!IsDisposed)
                 {
                     UseWaitCursor=false;
+#if UNINSTALL
                     proceed.Enabled=cancel.Enabled=true;
+#else
+                    proceed.Enabled=!blocked;
+                    cancel.Enabled=true;
+#endif
                 }
             }
         }

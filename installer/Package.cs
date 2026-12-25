@@ -63,6 +63,66 @@ namespace SeerPin.Installer
             return new Package(Path.Combine(UserFolder(Environment.SpecialFolder.LocalApplicationData),
                 "Programs","SeerPin"));
         }
+        internal static Package At(string folder)
+        {
+            return new Package(folder);
+        }
+        // Setup and uninstall both follow the recorded install location, so a
+        // custom folder keeps working for upgrades and removal.
+        internal static Package Current()
+        {
+            string folder=RegistryLocation();
+            string message;
+            if(folder.Length>0 && Acceptable(folder,out message)) return new Package(folder);
+            return ForUser();
+        }
+        internal static string RegistryLocation()
+        {
+            try
+            {
+                using(RegistryKey item=Registry.CurrentUser.OpenSubKey(Key))
+                {
+                    string folder=item==null ? null : item.GetValue("InstallLocation") as string;
+                    return folder ?? "";
+                }
+            }
+            catch(Exception) { return ""; }
+        }
+        // A folder typed or picked in the installer. Reject places that Windows,
+        // a link or an unrelated file already owns.
+        internal static bool Acceptable(string folder,out string message)
+        {
+            message="";
+            try
+            {
+                if(String.IsNullOrWhiteSpace(folder)) { message="请选择安装位置。"; return false; }
+                string chosen=folder.Trim();
+                if(!Path.IsPathRooted(chosen)) { message="请输入完整的安装路径。"; return false; }
+                string full=Path.GetFullPath(chosen);
+                string parent=Path.GetDirectoryName(full);
+                if(String.IsNullOrEmpty(parent) || full.Length<=3)
+                {
+                    message="不能直接安装到磁盘根目录，请选择一个文件夹。";
+                    return false;
+                }
+                string windows=UserFolder(Environment.SpecialFolder.Windows).TrimEnd('\\','/');
+                if(full.Length>=windows.Length &&
+                   String.Compare(full,0,windows,0,windows.Length,StringComparison.OrdinalIgnoreCase)==0 &&
+                   (full.Length==windows.Length || full[windows.Length]=='\\'))
+                {
+                    message="不能安装到 Windows 系统目录。";
+                    return false;
+                }
+                if(File.Exists(full)) { message="所选位置是一个文件，请选择文件夹。"; return false; }
+                if(Directory.Exists(full) && (File.GetAttributes(full)&FileAttributes.ReparsePoint)!=0)
+                {
+                    message="所选目录是链接或快捷方式，请选择实际文件夹。";
+                    return false;
+                }
+                return true;
+            }
+            catch(Exception) { message="路径格式无效，请重新选择。"; return false; }
+        }
         private static string DesktopLink { get { return Path.Combine(UserFolder(Environment.SpecialFolder.DesktopDirectory),Title+".lnk"); } }
         internal bool HasDesktopLink { get { return File.Exists(DesktopLink); } }
         private Package(string folder)
@@ -200,7 +260,7 @@ namespace SeerPin.Installer
             using(RegistryKey previous=Registry.CurrentUser.OpenSubKey(Key))
             {
                 if(previous!=null && !String.Equals((string)previous.GetValue("InstallLocation"),Root,StringComparison.OrdinalIgnoreCase))
-                    throw new IOException("已发现另一处同名的安装记录，未覆盖。");
+                    throw new IOException("已发现另一处同名的安装记录，未覆盖。如需更换位置，请先卸载旧版本。");
             }
 
             string startLink=Path.Combine(UserFolder(Environment.SpecialFolder.Programs),Title+".lnk");
@@ -279,6 +339,12 @@ namespace SeerPin.Installer
             string link=Path.Combine(folder,"test.lnk");
             try
             {
+                string reason;
+                if(Acceptable("relative",out reason)) return 21;
+                if(Acceptable(Path.GetPathRoot(folder),out reason)) return 22;
+                if(Acceptable(UserFolder(Environment.SpecialFolder.Windows),out reason) ||
+                   Acceptable(Path.Combine(UserFolder(Environment.SpecialFolder.Windows),"SeerPin"),out reason)) return 23;
+                if(!Acceptable(folder,out reason)) return 24;
                 byte[][] files=Payload();
                 p.Apply(new byte[]{1},new byte[]{2},null);
                 File.WriteAllText(unrelated,"unchanged");
