@@ -159,6 +159,7 @@ namespace SeerPin
             var zero=Hud(src,grid,board,0,0,Color.Black);
             var other=Hud(src,grid,board,3,160,Color.Gold);
             var lost=Hud(src,grid,board,-1,0,Color.Black);
+            var gone=new Reading { Face=new Match { Index=-1 }, Bar=Vital.Unknown, Health=Vital.Unknown };
             Check(live.Face.Confident && live.Face.Index==0 && live.Health==Vital.Filled,"calibrated full HP");
             Check(low.Health==Vital.Filled && trace.Health==Vital.Filled,"low HP and 1px sliver");
             Check(zero.Health==Vital.Empty && zero.Face.Index==0,"empty bar with known portrait");
@@ -179,7 +180,7 @@ namespace SeerPin
             Check(t.Current==0,"confirmed live");
             t.Observe(trace,600); t.Observe(trace,750);
             Check(t.Count==0,"sliver does not count as death");
-            t.Observe(zero,900); t.Observe(lost,1050); t.Observe(zero,1200);
+            t.Observe(zero,900); t.Observe(gone,1050); t.Observe(zero,1200);
             Check(t.Count==0,"interrupted empty frames");
             t.Observe(other,1350); t.Observe(other,1500);
             Check(t.Current==3 && t.Count==0,"switch does not kill previous slot");
@@ -225,6 +226,28 @@ namespace SeerPin
             t.Observe(zero,300,6);
             t.Observe(live,450,6);
             Check(t.Count==0 && t.Current==0,"refilled bar cancels pending death");
+
+            // A fainted portrait that stops matching while the gauge stays empty.
+            Reading blind=new Reading { Face=new Match { Index=-1 }, Bar=Vital.Empty, Health=Vital.Unknown };
+            t.Reset();
+            t.Observe(live,0); t.Observe(live,150);
+            t.Observe(blind,300); t.Observe(blind,450);
+            Check(t.Count==0,"blind empty bar needs sustained frames");
+            t.Observe(blind,600);
+            Check(t.Dead[0] && t.Count==1 && t.Current==-1,"dimmed portrait with empty gauge dies");
+
+            // The last pet faints and the battle screen closes before three frames.
+            t.Reset();
+            t.Observe(live,0); t.Observe(live,150);
+            t.Observe(zero,300);
+            t.Observe(gone,450); t.Observe(gone,600);
+            Check(t.Count==0,"brief HUD loss after one empty frame is not enough");
+            t.Observe(gone,750);
+            Check(t.Dead[0] && t.Count==1,"last pet death across battle end");
+
+            t.Reset();
+            t.Observe(blind,0); t.Observe(blind,150); t.Observe(blind,300); t.Observe(blind,450);
+            Check(t.Count==0,"blind empty without prior live frames does not kill");
         }
 
         // Accept owns rejected or pending boards. The caller owns accepted ones.

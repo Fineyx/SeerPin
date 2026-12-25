@@ -50,7 +50,8 @@ namespace SeerPin
                 check(chosen.Face.Confident && chosen.Face.Index==3 && chosen.Health==Vital.Filled,
                     label+" manual regions take priority");
                 using(var g=Graphics.FromImage(shot)) g.FillRectangle(Brushes.Black,face);
-                check(Battle.Read(shot,board,cfg).Health==Vital.Unknown,label+" blocked face");
+                check(!Battle.Read(shot,board,cfg).Face.Confident && Battle.Read(shot,board,cfg).Health==Vital.Unknown,
+                    label+" blocked face");
             }
         }
 

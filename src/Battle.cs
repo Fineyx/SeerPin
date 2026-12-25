@@ -9,6 +9,9 @@ namespace SeerPin
     {
         internal Match Face;
         internal Vital Health;
+        // Bar reading independent of portrait matching. A fainted portrait can
+        // dim or vanish while the gauge itself is still on screen.
+        internal Vital Bar;
     }
     internal static class Battle
     {
@@ -37,7 +40,11 @@ namespace SeerPin
             bool track=GetRegions(frame,p,out face,out hp);
             var reading=new Reading();
             reading.Face=Matcher.Identify(frame,face,board);
-            if(track && reading.Face.Confident) reading.Health=ReadBar(frame,hp);
+            if(track)
+            {
+                reading.Bar=ReadBar(frame,hp);
+                if(reading.Face.Confident) reading.Health=reading.Bar;
+            }
             return reading;
         }
 
@@ -103,6 +110,8 @@ namespace SeerPin
         private int previous=-1, lastEntry=-1, liveFrames, emptyFrames;
         private long seenAt=-1, emptySince=-1;
         private bool confirmedLive;
+        private int lostFrames;
+        private long lostSince=-1;
         private int stableCount=-1, meterSample=-1, meterFrames;
         private int pendingSlot=-1;
         private long meterSeen=-1, pendingAt=-1, decreaseAt=-1;
@@ -132,6 +141,7 @@ namespace SeerPin
             emptySince=seenAt=-1;
             confirmedLive=false;
             liveFrames=emptyFrames=0;
+            lostFrames=0; lostSince=-1;
         }
         internal void Toggle(int index)
         {
@@ -168,6 +178,7 @@ namespace SeerPin
             if (seenAt>=0 && now-seenAt>750) ForgetFace();
             if (now-pendingAt>1200) pendingSlot=-1;
             if (now-decreaseAt>450) decreaseAt=-1;
+            Vital bar=r.Bar==Vital.Unknown ? r.Health : r.Bar;
             bool valid=r.Face.Confident && r.Face.Index<Dead.Length && r.Health!=Vital.Unknown;
             if (valid && r.Health==Vital.Filled && r.Face.Index==pendingSlot)
             {
@@ -175,13 +186,43 @@ namespace SeerPin
             }
             ObserveMeter(remaining,now);
             if (pendingSlot>=0 && decreaseAt>=0) MarkDead(pendingSlot);
+
+            // A fainted portrait may dim, grey out or be replaced before the empty
+            // gauge is shown. An empty gauge that was confirmed live for the current
+            // slot still counts, even when no card portrait can be matched.
+            if (!valid && bar==Vital.Empty && !r.Face.Confident)
+            {
+                if (!confirmedLive || Current<0 || Current>=Dead.Length)
+                {
+                    lostFrames=0; lostSince=-1;
+                    return;
+                }
+                liveFrames=0;
+                if(emptyFrames++==0) emptySince=now;
+                pendingSlot=Current; pendingAt=now;
+                bool meterPresent=stableCount>=1 && now-meterSeen<=500;
+                long duration=now-emptySince;
+                if(decreaseAt>=0 || (emptyFrames>=3 && duration>=(meterPresent?550:220))) MarkDead(Current);
+                return;
+            }
+
             if (!valid)
             {
+                // The last pet died and the battle screen closed before three empty
+                // frames were seen. Losing the gauge right after an empty reading
+                // still confirms the death once the loss itself is sustained.
+                if (pendingSlot>=0 && confirmedLive && pendingSlot<Dead.Length && bar==Vital.Unknown)
+                {
+                    if(lostFrames++==0) lostSince=now;
+                    if(lostFrames>=3 && now-lostSince>=220) MarkDead(pendingSlot);
+                }
+                else { lostFrames=0; lostSince=-1; }
                 // Lost frames and changing animations are never evidence of death.
                 emptyFrames=0;
                 liveFrames=0;
                 return;
             }
+            lostFrames=0; lostSince=-1;
             int slot=r.Face.Index;
             if(slot!=previous) ForgetFace();
             previous=slot; seenAt=now;
