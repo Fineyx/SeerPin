@@ -2,12 +2,42 @@ using System;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Win32;
 
 namespace SeerPin.Installer
 {
+    // WScript.Shell converts the shortcut target through the system ANSI code page,
+    // so it rejects 巅峰阵容钉.exe on non-Chinese Windows. The shell link object keeps
+    // Unicode paths intact and works without an interactive desktop.
+    [ComImport,Guid("00021401-0000-0000-C000-000000000046")]
+    internal class ShellLink { }
+
+    [ComImport,Guid("000214F9-0000-0000-C000-000000000046"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IShellLinkW
+    {
+        void GetPath([Out,MarshalAs(UnmanagedType.LPWStr)] StringBuilder file,int length,IntPtr data,uint flags);
+        void GetIDList(out IntPtr list);
+        void SetIDList(IntPtr list);
+        void GetDescription([Out,MarshalAs(UnmanagedType.LPWStr)] StringBuilder name,int length);
+        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string name);
+        void GetWorkingDirectory([Out,MarshalAs(UnmanagedType.LPWStr)] StringBuilder folder,int length);
+        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string folder);
+        void GetArguments([Out,MarshalAs(UnmanagedType.LPWStr)] StringBuilder args,int length);
+        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string args);
+        void GetHotkey(out short key);
+        void SetHotkey(short key);
+        void GetShowCmd(out int command);
+        void SetShowCmd(int command);
+        void GetIconLocation([Out,MarshalAs(UnmanagedType.LPWStr)] StringBuilder file,int length,out int index);
+        void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string file,int index);
+        void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string path,uint reserved);
+        void Resolve(IntPtr window,uint flags);
+        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string file);
+    }
+
     // Only these three fixed filenames can be changed. The user profile lives elsewhere.
     internal sealed class Package
     {
@@ -128,32 +158,32 @@ namespace SeerPin.Installer
             CheckPath(path);
             if(!create && !File.Exists(path)) return;
             if(create) Directory.CreateDirectory(Path.GetDirectoryName(path));
-            string step="启动 WScript.Shell";
-            object shellObject=null,linkObject=null;
+            string step="创建快捷方式对象";
+            object linkObject=null;
             try
             {
-                shellObject=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
-                dynamic shell=shellObject;
-                step="读取快捷方式";
-                linkObject=shell.CreateShortcut(path);
-                dynamic link=linkObject;
+                IShellLinkW link=(IShellLinkW)new ShellLink();
+                linkObject=link;
                 if(File.Exists(path))
                 {
                     step="读取已有快捷方式";
-                    if(!String.Equals((string)link.TargetPath,AppPath,StringComparison.OrdinalIgnoreCase)) return;
+                    ((IPersistFile)link).Load(path,0);
+                    var existing=new StringBuilder(1024);
+                    link.GetPath(existing,existing.Capacity,IntPtr.Zero,4);
+                    if(!String.Equals(existing.ToString(),AppPath,StringComparison.OrdinalIgnoreCase)) return;
                     if(!create) File.Delete(path);
                     return;
                 }
                 step="设置快捷方式目标";
-                link.TargetPath=AppPath;
+                link.SetPath(AppPath);
                 step="设置快捷方式工作目录";
-                link.WorkingDirectory=Root;
+                link.SetWorkingDirectory(Root);
                 step="设置快捷方式图标";
-                link.IconLocation=AppPath+",0";
+                link.SetIconLocation(AppPath,0);
                 step="设置快捷方式说明";
-                link.Description="赛尔号巅峰之战 BP 阵容悬浮窗";
+                link.SetDescription("赛尔号巅峰之战 BP 阵容悬浮窗");
                 step="保存快捷方式";
-                link.Save();
+                ((IPersistFile)link).Save(path,false);
             }
             catch(Exception e)
             {
@@ -162,7 +192,6 @@ namespace SeerPin.Installer
             finally
             {
                 if(linkObject!=null) Marshal.FinalReleaseComObject(linkObject);
-                if(shellObject!=null) Marshal.FinalReleaseComObject(shellObject);
             }
         }
 
