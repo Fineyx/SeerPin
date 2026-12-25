@@ -64,7 +64,7 @@ namespace SeerPin
         private long next, nextBp, until;
         private string status="正在查找赛尔号", notice="", mode="";
         private readonly ContextMenuStrip menu=new ContextMenuStrip();
-        private ToolStripMenuItem pauseItem,screenItem,lockItem;
+        private ToolStripMenuItem pauseItem,screenItem,lockItem,traceItem;
         private int WidthPerCard { get { return profile.CardWidth; } }
         private long Now { get { return clock.ElapsedMilliseconds; } }
 
@@ -86,6 +86,7 @@ namespace SeerPin
             }
             PanelSize();
             source.ForceScreen=profile.ForceScreen;
+            if(Environment.GetEnvironmentVariable("SEERPIN_TRACE")=="1") Trace.Set(true);
             CreateMenu();
             timer.Interval=45;
             timer.Tick+=delegate { TickCapture(); };
@@ -275,6 +276,11 @@ namespace SeerPin
             else if(obs.Measured)
             {
                 tracker.Observe(obs.Reading,obs.Time,obs.Remaining);
+                if(Trace.Enabled)
+                    Trace.Write("OBS t="+obs.Time+" face="+obs.Reading.Face.Index+
+                        " best="+obs.Reading.Face.Best.ToString("0.00")+
+                        " health="+obs.Reading.Health+" bar="+obs.Reading.Bar+
+                        " remain="+obs.Remaining+" "+tracker.DebugState);
                 if(tracker.Current>=0) status=(tracker.Current+1)+" 号位 · 第 "+tracker.Appearances[tracker.Current]+" 次";
                 else if(obs.Reading.Face.Confident && obs.Reading.Health==Vital.Unknown) status="请核对血条位置";
                 else status="等待对方出战";
@@ -482,6 +488,11 @@ namespace SeerPin
             Item("放大面板",delegate { ResizeCards(8); },"滚轮 ↑");
             Item("缩小面板",delegate { ResizeCards(-8); },"滚轮 ↓");
             Item("清除阵亡标记",delegate {tracker.ClearDeaths(); Invalidate();});
+            traceItem=Item("开启阵亡识别诊断日志",delegate {
+                bool next=!Trace.Enabled;
+                Trace.Set(next);
+                Notify(next?"诊断日志已写入 "+Trace.Path:"诊断日志已关闭",4200);
+            });
             var clearItem=Item("清空阵容",ClearBoard);
             Item("隐藏或显示面板",delegate { Hide(); },"Ctrl+Alt+U").Name="hide";
             Item("退出",Close);
@@ -492,6 +503,7 @@ namespace SeerPin
                 menu.Items["hide"].Enabled=registered[3];
                 lockItem.Enabled=registered[4];
                 screenItem.Text=profile.ForceScreen?"✓  强制前台取景":"强制前台取景";
+                traceItem.Text=Trace.Enabled?"✓  关闭阵亡识别诊断日志":"开启阵亡识别诊断日志";
             };
         }
     }

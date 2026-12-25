@@ -63,7 +63,7 @@ namespace SeerPin
                 int bestY=baseY, bestScore=0;
                 double bestInner=baseInner, bestPitch=basePitch;
                 // Coarse vertical band around the turn-counter icons (handles title bars / offsets).
-                int yStart=Math.Max(10,(int)Math.Round(BaseY*0.70*scale)), yEnd=Math.Min(h-12,(int)Math.Round(BaseY*1.40*scale));
+                int yStart=Math.Max(10,(int)Math.Round(BaseY*0.60*scale)), yEnd=Math.Min(h-12,(int)Math.Round(BaseY*1.60*scale));
                 for(int y=yStart;y<=yEnd;y+=3)
                 {
                     for(int io=-3;io<=3;io++)

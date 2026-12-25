@@ -151,6 +151,11 @@ namespace SeerPin
             }
         }
 
+        private static Reading Pet(int index,Vital vital)
+        {
+            return new Reading { Face=new Match { Index=index,Best=.95,Margin=.2 }, Health=vital, Bar=vital };
+        }
+
         private static void BattleSequence(Bitmap src, Rectangle grid, Board board)
         {
             var live=Hud(src,grid,board,0,246,Color.LimeGreen);
@@ -213,14 +218,30 @@ namespace SeerPin
             Check(t.Dead[0] && t.Count==1,"meter drop confirms death");
             t.Reset();
             t.Observe(live,0,6); t.Observe(live,150,6);
-            t.Observe(zero,300,6); t.Observe(zero,450,6); t.Observe(zero,600,6); t.Observe(zero,750,6);
-            Check(t.Count==0,"meter present waits for the longer settle window");
-            t.Observe(zero,900,6);
-            Check(t.Dead[0] && t.Count==1,"sustained empty bar still dies with meter present");
+            t.Observe(zero,300,6); t.Observe(zero,450,6);
+            Check(t.Count==0,"meter present still needs the settle window");
+            t.Observe(zero,600,6);
+            Check(t.Dead[0] && t.Count==1,"sustained empty bar dies with meter present");
             t.Reset();
             t.Observe(live,0,6); t.Observe(live,150,6);
             t.Observe(live,300,5); t.Observe(live,450,5);
-            Check(t.Count==0 && t.Current==0,"meter drop alone does not kill");
+            Check(t.Count==0 && t.Current==0,"meter drop alone does not kill while card is still full HP");
+            // Fast KO: the empty gauge is never sampled, but the icon row drops
+            // once the on-field card disappears. Attribute the death and let a
+            // genuine in-place revive clear it on that card's own filled frames.
+            t.Reset();
+            t.Observe(live,0,6); t.Observe(live,150,6);
+            t.Observe(other,300,6); t.Observe(other,450,6);
+            t.Observe(gone,600,6); t.Observe(gone,750,5); t.Observe(gone,900,5);
+            Check(t.Dead[3] && t.Count==1,"icon drop attributes KO when portrait vanishes");
+            t.Observe(Pet(3,Vital.Filled),1050);
+            Check(t.Dead[3],"one live frame after attributed KO still grey");
+            t.Observe(Pet(3,Vital.Filled),1200);
+            Check(!t.Dead[3] && t.Count==0,"attributed KO clears on in-place revive");
+            t.Reset();
+            t.Observe(live,0,6); t.Observe(live,150,6);
+            t.Observe(zero,300,6); t.Observe(other,450,5); t.Observe(other,600,5);
+            Check(t.Dead[0] && t.Count==1,"icon drop confirms short KO across immediate switch");
             t.Reset();
             t.Observe(live,0,6); t.Observe(live,150,6);
             t.Observe(zero,300,6);
