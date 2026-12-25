@@ -169,6 +169,8 @@ namespace SeerPin
             for (int ms=0;ms<1800;ms+=150) t.Observe(trace,ms);
             Check(t.Current==0 && t.Count==0,"persistent 1 HP");
             t.Observe(zero,1800); t.Observe(zero,1950);
+            Check(t.Count==0,"two empty frames are not enough");
+            t.Observe(zero,2100);
             Check(t.Dead[0] && t.Count==1,"death after prolonged 1 HP");
             t.Reset();
             t.Observe(zero,0); t.Observe(zero,150);
@@ -188,14 +190,41 @@ namespace SeerPin
             t.Observe(zero,3300); t.Observe(zero,3350);
             Check(t.Count==0,"short zero animation");
             t.Observe(zero,3450);
+            Check(t.Count==0,"empty bar shorter than the settle window");
+            t.Observe(zero,3600);
             Check(t.Count==1 && t.Dead[0] && t.Current==-1,"sustained death for slot 1 only");
-            for (int i=0;i<4;i++) t.Observe(live,3600+i*150);
+            for (int i=0;i<4;i++) t.Observe(live,3750+i*150);
             Check(t.Count==0 && t.Current==0,"recovery");
             t.Toggle(0);
-            for (int i=0;i<5;i++) t.Observe(live,4300+i*150);
+            for (int i=0;i<5;i++) t.Observe(live,4400+i*150);
             Check(t.Dead[0] && t.Manual[0],"manual mark protected");
             t.Toggle(0);
             Check(t.Count==0 && !t.Manual[0],"manual undo");
+
+            // The optional team meter can only corroborate a pending empty bar.
+            t.Reset();
+            t.Observe(live,0,6); t.Observe(live,150,6);
+            t.Observe(zero,300,6); t.Observe(zero,350,6);
+            Check(t.Count==0,"stable meter keeps short empty bar pending");
+            t.Observe(zero,400,5);
+            Check(t.Count==0,"one dropped meter frame is not enough");
+            t.Observe(zero,450,5);
+            Check(t.Dead[0] && t.Count==1,"meter drop confirms death");
+            t.Reset();
+            t.Observe(live,0,6); t.Observe(live,150,6);
+            t.Observe(zero,300,6); t.Observe(zero,450,6); t.Observe(zero,600,6); t.Observe(zero,750,6);
+            Check(t.Count==0,"meter present waits for the longer settle window");
+            t.Observe(zero,900,6);
+            Check(t.Dead[0] && t.Count==1,"sustained empty bar still dies with meter present");
+            t.Reset();
+            t.Observe(live,0,6); t.Observe(live,150,6);
+            t.Observe(live,300,5); t.Observe(live,450,5);
+            Check(t.Count==0 && t.Current==0,"meter drop alone does not kill");
+            t.Reset();
+            t.Observe(live,0,6); t.Observe(live,150,6);
+            t.Observe(zero,300,6);
+            t.Observe(live,450,6);
+            Check(t.Count==0 && t.Current==0,"refilled bar cancels pending death");
         }
 
         // Accept owns rejected or pending boards. The caller owns accepted ones.
@@ -258,6 +287,9 @@ namespace SeerPin
                     {
                         Portraits(src,grid,board);
                         BattleSequence(src,grid,board);
+                        Action<bool,string> check=delegate(bool ok,string name) { Check(ok,name); };
+                        HudChecks.Run(src,grid,board,check);
+                        TeamMeterChecks.Run(check);
                         Sessions(src,grid,board);
                     }
                 }

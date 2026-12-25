@@ -14,7 +14,7 @@ try {
     & $compiler @flags /target:winexe /win32icon:build\app.ico "/out:$app" src\*.cs
     if ($LASTEXITCODE -ne 0) { throw 'Build failed. Close the running app before rebuilding.' }
     if ($Test -or $Package -or $BpImage) {
-        & $compiler @flags /main:SeerPin.Checks /out:build\Checks.exe src\*.cs tests\Checks.cs
+        & $compiler @flags /main:SeerPin.Checks /out:build\Checks.exe src\*.cs tests\*Checks.cs
         if ($LASTEXITCODE -ne 0) { throw 'Test build failed' }
         & .\build\Checks.exe
         if ($LASTEXITCODE -ne 0) { throw 'Checks failed' }

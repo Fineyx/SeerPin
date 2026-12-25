@@ -39,9 +39,13 @@ namespace SeerPin
                 panel.RenderPreview(@"build\empty.png");
                 var grid=BpFinder.Find(img);
                 panel.SetBoard(new Board(img,grid),true);
+                panel.tracker.Appearances[0]=2;
+                panel.tracker.Appearances[4]=1;
+                panel.tracker.Appearances[5]=1;
+                panel.tracker.Appearances[8]=2;
                 panel.tracker.Toggle(4);
                 panel.tracker.Current=8;
-                panel.status="出战中  9 号位";
+                panel.status="9 号位 · 第 2 次";
                 panel.RenderPreview(@"build\preview.png");
                 panel.board.Dispose();
             }

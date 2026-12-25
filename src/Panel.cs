@@ -9,6 +9,9 @@ namespace SeerPin
     {
         int hover=-1;
         const int Header=46, Gap=5, Pad=11;
+        static readonly Color ActiveColor=Color.FromArgb(82,236,175);
+        static readonly Color SeenColor=Color.FromArgb(116,184,255);
+        static readonly Color DeadColor=Color.FromArgb(255,123,130);
         int CardHeight {get {return (int)Math.Round(WidthPerCard*158/128.0);}}
         Rectangle Tile(int i)
         {
@@ -119,14 +122,27 @@ namespace SeerPin
             using(GraphicsPath shape=Theme.Path(new Rectangle(0,0,w-1,h-1),15)) g.DrawPath(outline,shape);
             for(int i=0;i<4;i++)
                 Theme.Round(g,new Rectangle(15+10*(i%2),14+10*(i/2),8,8),i==3?Color.FromArgb(80,121,187):Theme.Accent,2);
-            Theme.Text(g,"对方阵容",new Rectangle(43,5,90,35),Theme.Light,16,true);
-            if(board!=null && w>=305)
+            Theme.Text(g,"对方阵容",new Rectangle(43,5,72,35),Theme.Light,16,true);
+            if(board!=null)
             {
-                string label=passThrough?"穿透":demo?"示例":paused?"暂停":"BP  ·  "+board.Total;
-                Theme.Text(g,label,new Rectangle(123,9,71,27),paused?Theme.Gold:Theme.Sub,12,true);
+                // Candidate cards are not necessarily members of the actual team.
+                // Keep the count of confirmed participants visible at minimum width.
+                int end=ActionArea(12).Left;
+                int left=116;
+                if(end-left>=108)
+                {
+                    string label=passThrough?"穿透":demo?"示例":paused?"暂停":"候选 "+board.Total;
+                    Theme.Text(g,label,new Rectangle(left,9,53,27),paused || passThrough?Theme.Gold:Theme.Sub,12);
+                    left+=56;
+                }
+                int badge=Math.Min(63,end-left-2);
+                Theme.Round(g,new Rectangle(left,12,badge,22),Color.FromArgb(28,49,75),6);
+                Theme.Text(g,"登场 "+tracker.SeenCount,new Rectangle(left,12,badge,22),SeenColor,12,true,true);
             }
             DrawActions(g);
-            string message=until>Now?notice:demo?"示例  ·  点 ▶ 返回自动识别":paused?"已暂停":status;
+            bool notifying=until>Now;
+            string message=notifying?notice:demo?(w<315?"示例  ·  点 ▶ 返回":"示例  ·  点 ▶ 返回自动识别"):paused?"已暂停":status;
+            if(!notifying && passThrough && w<326) message="穿透  ·  Ctrl+Alt+L";
             Color indicator=paused?Theme.Gold:mode.Length==0?Theme.Sub:Theme.Accent;
             if(board==null)
             {
@@ -143,10 +159,13 @@ namespace SeerPin
             }
             for(int i=0;i<12;i++) PaintCard(g,i);
             Theme.Round(g,new Rectangle(13,h-25,8,8),indicator,4);
-            int stats=until>Now?0:108;
-            Theme.Text(g,message,new Rectangle(28,h-38,w-40-stats,34),Theme.Sub,12);
+            int stats=notifying?0:106;
+            Theme.Text(g,message,new Rectangle(28,h-38,w-39-stats,34),Theme.Sub,12);
             if(stats>0)
-                Theme.Text(g,"禁用 "+board.Bans+"   阵亡 "+tracker.Count,new Rectangle(w-112,h-38,102,34),Theme.Light,12,true,true);
+            {
+                Theme.Text(g,"禁用 "+board.Bans,new Rectangle(w-117,h-38,51,34),Theme.Light,12,true,true);
+                Theme.Text(g,"阵亡 "+tracker.Count,new Rectangle(w-62,h-38,51,34),tracker.Count>0?DeadColor:Theme.Light,12,true,true);
+            }
         }
         void DrawActions(Graphics g)
         {
@@ -188,27 +207,41 @@ namespace SeerPin
                 Theme.Text(g,"—",box,Theme.Border,18,false,true);
                 return;
             }
-            bool dead=tracker.Dead[i];
-            bool active=i==tracker.Current && !dead;
+            bool dead=!c.Banned && tracker.Dead[i];
+            bool active=!c.Banned && i==tracker.Current && !dead;
+            int count=tracker.Appearances[i];
+            bool seen=!c.Banned && count>0 && !dead;
+            Color accent=active?ActiveColor:SeenColor;
             using (var path=Theme.Path(box,6))
             {
                 GraphicsState state=g.Save(); g.SetClip(path);
                 g.DrawImage(dead?c.Gray:c.Photo,box);
                 if(dead)
                 {
-                    int y=box.Y+(int)(box.Height*.55);
-                    using(Brush b=new SolidBrush(Color.FromArgb(205,22,26,34)))
-                        g.FillRectangle(b,box.X,y,box.Width,21);
-                    Theme.Text(g,"阵亡",new Rectangle(box.X,y,box.Width,21),Theme.Light,13,true,true);
+                    int band=Math.Min(22,box.Height/4);
+                    int y=box.Y+(int)(box.Height*.77)-band;
+                    using(Brush b=new SolidBrush(Color.FromArgb(221,22,26,34)))
+                        g.FillRectangle(b,box.X,y,box.Width,band);
+                    int x=box.X+box.Width/2-14, mid=y+band/2;
+                    using(var p=new Pen(DeadColor,2.3f))
+                    {
+                        p.StartCap=p.EndCap=LineCap.Round;
+                        g.DrawLine(p,x-4,mid-4,x+4,mid+4);
+                        g.DrawLine(p,x-4,mid+4,x+4,mid-4);
+                    }
+                    Theme.Text(g,"阵亡",new Rectangle(x+7,y,29,band),Theme.Light,12,true,true);
                 }
-                if(active)
+                else if(active || seen)
                 {
-                    Theme.Round(g,new Rectangle(box.X-2,box.Y-2,37,21),Theme.Accent,5);
-                    Theme.Text(g,"出战",new Rectangle(box.X,box.Y,34,18),Theme.Base,11,true,true);
+                    string label=active?"出战":count+" 次";
+                    int width=active?34:count<10?30:count<100?37:44;
+                    int height=box.Width<70?17:19;
+                    Theme.Round(g,new Rectangle(box.X-2,box.Y-2,width+2,height+2),accent,5);
+                    Theme.Text(g,label,new Rectangle(box.X,box.Y,width,height),Theme.Base,12,false,true);
                 }
                 g.Restore(state);
-                if(hover==i || active)
-                    using(Pen p=new Pen(active?Theme.Accent:Theme.Light,2.4f))g.DrawPath(p,path);
+                if(hover==i || active || seen)
+                    using(Pen p=new Pen(hover==i?Theme.Light:accent,active?2.7f:2f))g.DrawPath(p,path);
             }
         }
     }

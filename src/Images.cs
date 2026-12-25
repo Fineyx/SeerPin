@@ -29,6 +29,9 @@ namespace SeerPin
     {
         public RegionBox Grid, Marker, Face, Hp;
         public byte[] MarkPixels;
+        public RegionBox Team;
+        public byte[] TeamBaseline;
+        public bool HasTeam { get { return Team.Valid && TeamBaseline!=null && TeamBaseline.Length>0; } }
         public bool ForceScreen;
         public int CardWidth = 78;
         public int OpacityPercent = 100;
@@ -83,7 +86,7 @@ namespace SeerPin
             int diff=0;
             for (int i=0;i<sample.Length;++i) diff += Math.Abs(sample[i]-MarkPixels[i]);
             if (diff < sample.Length * 22) return Grid.Fit(frame.Size);
-            return Rectangle.Empty;
+            return BpFinder.Find(frame);
         }
     }
 
@@ -172,7 +175,7 @@ namespace SeerPin
     internal sealed class Board : IDisposable
     {
         internal readonly Card[] Cards = new Card[12];
-        internal int Total, Bans;
+        internal int Total, Bans, BanMask;
         internal Board(Bitmap frame,Rectangle grid)
         {
             for (int i=0;i<12;i++)
@@ -180,7 +183,7 @@ namespace SeerPin
                 var card = new Card(frame,grid,i);
                 Cards[i]=card;
                 if(card.Present) ++Total;
-                if(card.Banned) ++Bans;
+                if(card.Banned) { ++Bans; BanMask|=1<<i; }
             }
         }
         internal bool Similar(Board other)

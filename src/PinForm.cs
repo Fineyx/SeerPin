@@ -7,7 +7,7 @@ using System.Windows.Forms;
 
 namespace SeerPin
 {
-    internal enum Request { Watch, Capture, SetBp, SetBattle }
+    internal enum Request { Watch, Capture, SetBp, SetBattle, TeamSix, TeamThree }
 
     internal sealed class Observation : IDisposable
     {
@@ -19,6 +19,7 @@ namespace SeerPin
         internal Reading Reading;
         internal bool Measured;
         internal bool Captured;
+        internal int Remaining=-1;
         internal long Time;
         public void Dispose()
         {
@@ -42,7 +43,9 @@ namespace SeerPin
         private readonly WindowSource source=new WindowSource();
         private readonly Stopwatch clock=Stopwatch.StartNew();
         private readonly BpSession session=new BpSession();
-        private readonly DeathTracker tracker=new DeathTracker();
+        private DeathTracker tracker=new DeathTracker(), savedTracker;
+        private Board savedBoard;
+        private bool savedPause;
         private readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
         private Profile profile=Profile.Load();
         private bool busy, paused, modal, placed, demo;
@@ -115,6 +118,7 @@ namespace SeerPin
             for(int i=0;i<registered.Length;i++) if(registered[i]) UnregisterHotKey(Handle,i+1);
             session.Discard();
             if(board!=null) board.Dispose();
+            if(savedBoard!=null) savedBoard.Dispose();
             if(initialized) Save();
             base.OnFormClosed(e);
         }
@@ -145,10 +149,10 @@ namespace SeerPin
         }
         private void TogglePause()
         {
+            if(demo) { EndDemo(); return; }
             paused=!paused;
             revision++; tracker.Forget(); session.Discard();
             next=0; nextBp=0;
-            if(!paused && demo) ClearBoard();
             Invalidate();
         }
         private void Queue(Request action)
@@ -190,6 +194,8 @@ namespace SeerPin
                         else if(read)
                         {
                             obs.Reading=Battle.Read(obs.Frame,current,snapshot);
+                            if(snapshot.HasTeam)
+                                obs.Remaining=TeamMeter.Read(obs.Frame,snapshot.Team.Fit(obs.Frame.Size),snapshot.TeamBaseline);
                             obs.Measured=true;
                         }
                         obs.Frame.Dispose(); obs.Frame=null;
@@ -241,8 +247,8 @@ namespace SeerPin
             }
             else if(obs.Measured)
             {
-                tracker.Observe(obs.Reading,obs.Time);
-                if(tracker.Current>=0) status="出战中  "+(tracker.Current+1)+" 号位";
+                tracker.Observe(obs.Reading,obs.Time,obs.Remaining);
+                if(tracker.Current>=0) status=(tracker.Current+1)+" 号位 · 第 "+tracker.Appearances[tracker.Current]+" 次";
                 else if(obs.Reading.Face.Confident && obs.Reading.Health==Vital.Unknown) status="请核对血条位置";
                 else status="等待对方出战";
             }
@@ -261,7 +267,7 @@ namespace SeerPin
         }
         private void ClearBoard()
         {
-            demo=false;
+            if(demo) { EndDemo(); return; }
             session.Discard(); SetBoard(null,true);
             status="等待进入 BP";
             next=nextBp=0;
@@ -285,21 +291,40 @@ namespace SeerPin
         }
         private void Demo()
         {
+            if(demo) { EndDemo(); return; }
             try
             {
                 using (var pic=Sample.Create())
                 {
                     var rect=BpFinder.Find(pic);
                     if(rect.IsEmpty){Notify("未能定位示例阵容"); return;}
+                    Board sample=new Board(pic,rect);
+                    savedBoard=board; savedTracker=tracker; savedPause=paused;
+                    board=null; tracker=new DeathTracker();
                     paused=demo=true;
                     session.Discard();
-                    SetBoard(new Board(pic,rect),true);
+                    SetBoard(sample,true);
+                    tracker.Appearances[0]=2; tracker.Appearances[4]=1;
+                    tracker.Appearances[5]=1; tracker.Appearances[8]=2;
                     tracker.Toggle(4);
+                    tracker.Current=8;
                     status="示例画面";
                     Notify("示例  ·  点击头像切换阵亡",4000);
                 }
             }
-            catch (Exception) { Notify("未能创建示例，请重新打开面板"); }
+            catch (Exception) { if(demo) EndDemo(); Notify("未能创建示例，请重新打开面板"); }
+        }
+        private void EndDemo()
+        {
+            if(!demo) return;
+            demo=false;
+            paused=savedPause;
+            tracker=savedTracker;
+            savedTracker=null;
+            SetBoard(savedBoard,false);
+            savedBoard=null;
+            next=nextBp=until=0;
+            status=board==null?"等待进入 BP":"等待对方出战";
         }
         private void HandleFrame(Bitmap frame,Request action)
         {
@@ -307,29 +332,29 @@ namespace SeerPin
             try
             {
                 bool battle=action==Request.SetBattle;
+                int teamSize=action==Request.TeamSix?6:action==Request.TeamThree?3:0;
                 Rectangle grid=Rectangle.Empty;
                 if(action==Request.Capture)
                 {
                     grid=profile.Locate(frame);
-                    if(grid.IsEmpty && profile.HasMarker) grid=BpFinder.Find(frame);
                 }
                 if (grid.IsEmpty)
                 {
-                    using(var dlg=new Calibration(frame,battle,profile,demo ? null : board))
+                    using(var dlg=new Calibration(frame,battle,profile,demo ? null : board,teamSize))
                     {
                         if(dlg.ShowDialog(this)!=DialogResult.OK) return;
                         profile=dlg.Result; Save();
-                        if(battle)
+                        if(battle || teamSize>0)
                         {
                             tracker.Forget();
-                            Notify("战斗校准已保存");
+                            Notify(battle?"战斗校准已保存":"已启用 "+teamSize+" 枚标记辅助判断");
                             return;
                         }
                         grid=dlg.Grid;
                     }
                 }
                 Board value=new Board(frame,grid);
-                if(demo) { paused=false; demo=false; }
+                if(demo) EndDemo();
                 session.Pinned(Now);
                 SetBoard(value,true);
                 status="已钉住对方阵容";
@@ -354,15 +379,23 @@ namespace SeerPin
             pauseItem=Item("暂停识别",TogglePause);
             Item("立即截取 BP",delegate { Queue(Request.Capture); },"Ctrl+Alt+B");
             Item("导入 BP 截图…",delegate { Import(false); });
-            Item("预览示例阵容",Demo);
+            var demoItem=Item("预览示例阵容",Demo);
             menu.Items.Add(new ToolStripSeparator());
             Item("框选 BP 和标记",delegate { Queue(Request.SetBp); },"Ctrl+Alt+G");
             Item("校准出战头像和血条",delegate { Queue(Request.SetBattle); },"Ctrl+Alt+H");
             Item("用战斗截图校准…",delegate { Import(true); });
+            var teamItem=Item("剩余精灵标记辅助判断",delegate {});
+            teamItem.DropDownItems.Add("框选 6 枚亮点…",null,delegate { Queue(Request.TeamSix); });
+            teamItem.DropDownItems.Add("框选 3 枚亮点…",null,delegate { Queue(Request.TeamThree); });
+            teamItem.DropDownItems.Add("关闭辅助判断",null,delegate {
+                revision++; tracker.Forget(); profile.Team=new RegionBox(); profile.TeamBaseline=null;
+                Save(); Notify("已关闭剩余标记辅助判断");
+            });
             Item("恢复默认识别区域",delegate {
                 revision++;
                 profile.Grid=profile.Marker=profile.Face=profile.Hp=new RegionBox();
-                profile.MarkPixels=null; session.Discard(); tracker.Forget();
+                profile.MarkPixels=null; profile.Team=new RegionBox(); profile.TeamBaseline=null;
+                session.Discard(); tracker.Forget();
                 Save(); Notify("已恢复默认识别区域");
             });
             screenItem=Item("强制前台取景",delegate {
@@ -388,12 +421,14 @@ namespace SeerPin
             }
             Item("放大面板",delegate { ResizeCards(8); },"滚轮 ↑");
             Item("缩小面板",delegate { ResizeCards(-8); },"滚轮 ↓");
-            Item("清除阵亡标记",delegate {tracker.Reset(); Invalidate();});
-            Item("清空阵容",delegate {if(demo)paused=false; ClearBoard();});
+            Item("清除阵亡标记",delegate {tracker.ClearDeaths(); Invalidate();});
+            var clearItem=Item("清空阵容",ClearBoard);
             Item("隐藏或显示面板",delegate { Hide(); },"Ctrl+Alt+U").Name="hide";
             Item("退出",Close);
             menu.Opening+=delegate {
-                pauseItem.Text=demo?"结束示例，恢复自动识别":paused?"继续自动识别":"暂停自动识别";
+                pauseItem.Text=demo?"结束示例，返回原面板":paused?"继续自动识别":"暂停自动识别";
+                demoItem.Enabled=clearItem.Enabled=!demo;
+                teamItem.Text="剩余精灵标记辅助判断"+(profile.HasTeam?"  ·  "+profile.TeamBaseline[0]+" 枚":"  ·  关");
                 menu.Items["hide"].Enabled=registered[3];
                 lockItem.Enabled=registered[4];
                 screenItem.Text=profile.ForceScreen?"✓  强制前台取景":"强制前台取景";

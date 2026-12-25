@@ -21,22 +21,34 @@ namespace SeerPin
                 hp=p.Hp.Fit(size);
                 return;
             }
-            double unit = Math.Min(size.Width/1244.0,size.Height/702.0);
-            int edge=size.Width;
-            face=new Rectangle(edge-(int)Math.Round(121*unit),(int)Math.Round(13*unit),
-                (int)Math.Round(117*unit),(int)Math.Round(117*unit));
-            hp=new Rectangle(edge-(int)Math.Round(475*unit),(int)Math.Round(40*unit),
-                (int)Math.Round(350*unit),Math.Max(3,(int)Math.Round(11*unit)));
+            HudLayout.Estimate(new Rectangle(Point.Empty,size),size.Width>=2*size.Height,out face,out hp);
+        }
+
+        internal static bool GetRegions(Bitmap frame,Profile p,out Rectangle face,out Rectangle hp)
+        {
+            if(!p.CustomBattle) return HudLayout.Find(frame,out face,out hp);
+            GetRegions(frame.Size,p,out face,out hp);
+            return true;
         }
 
         internal static Reading Read(Bitmap frame,Board board,Profile p)
         {
             Rectangle face,hp;
-            GetRegions(frame.Size,p,out face,out hp);
+            bool track=GetRegions(frame,p,out face,out hp);
             var reading=new Reading();
             reading.Face=Matcher.Identify(frame,face,board);
-            if(reading.Face.Confident) reading.Health=ReadBar(frame,hp);
+            if(track && reading.Face.Confident) reading.Health=ReadBar(frame,hp);
             return reading;
+        }
+
+        internal static bool IsFill(int r,int g,int b)
+        {
+            return (r>=125 && r-b>48 && r>=g-24) || (g>=125 && g-r>42 && g-b>12);
+        }
+
+        internal static bool IsTrack(int r,int g,int b)
+        {
+            return r<=88 && g<=104 && b<=145 && b>=32 && b-r>=11 && b>=g-4;
         }
 
         internal static unsafe Vital ReadBar(Bitmap frame,Rectangle hp)
@@ -60,10 +72,8 @@ namespace SeerPin
                     {
                         byte* px=(byte*)data.Scan0+y*data.Stride+x*4;
                         int r=px[2],g=px[1],b=px[0];
-                        if ((r>=125 && r-b>48 && r>=g-24) ||
-                            (g>=125 && g-r>42 && g-b>12)) colour++;
-                        if (r<=88 && g<=104 && b<=145 && b>=32 && b-r>=11 && b>=g-4)
-                            background++;
+                        if(IsFill(r,g,b)) colour++;
+                        if(IsTrack(r,g,b)) background++;
                     }
                     if (colour*3>=data.Height) trace++;
                     if (x>=hp.Width) continue;
@@ -88,17 +98,35 @@ namespace SeerPin
     internal sealed class DeathTracker
     {
         internal readonly bool[] Dead=new bool[12], Manual=new bool[12];
+        internal readonly int[] Appearances=new int[12];
         internal int Current=-1;
-        private int previous=-1, liveFrames, emptyFrames;
+        private int previous=-1, lastEntry=-1, liveFrames, emptyFrames;
         private long seenAt=-1, emptySince=-1;
         private bool confirmedLive;
+        private int stableCount=-1, meterSample=-1, meterFrames;
+        private int pendingSlot=-1;
+        private long meterSeen=-1, pendingAt=-1, decreaseAt=-1;
         internal int Count { get { int total=0; foreach(bool b in Dead) if(b) ++total; return total; } }
-        internal void Reset()
+        internal int SeenCount { get { int total=0; foreach(int n in Appearances) if(n>0) ++total; return total; } }
+        internal void ClearDeaths()
         {
             Array.Clear(Dead,0,12); Array.Clear(Manual,0,12);
             Forget();
         }
+        internal void Reset()
+        {
+            ClearDeaths();
+            Array.Clear(Appearances,0,12);
+            lastEntry=-1;
+        }
         internal void Forget()
+        {
+            ForgetFace();
+            pendingSlot=stableCount=meterSample=-1;
+            meterFrames=0;
+            meterSeen=pendingAt=decreaseAt=-1;
+        }
+        private void ForgetFace()
         {
             Current=previous=-1;
             emptySince=seenAt=-1;
@@ -109,12 +137,45 @@ namespace SeerPin
         {
             Dead[index]=!Dead[index];
             Manual[index]=Dead[index];
-            if (previous==index) Forget();
+            if (previous==index || pendingSlot==index) Forget();
         }
-        internal void Observe(Reading r,long now)
+        // The optional team meter can corroborate a short empty-bar frame, even
+        // when the game switches portraits immediately. It cannot select a victim.
+        private void ObserveMeter(int count,long now)
         {
-            if (seenAt>=0 && now-seenAt>750) Forget();
-            if (!r.Face.Confident || r.Health==Vital.Unknown)
+            if (meterSeen>=0 && now-meterSeen>750)
+            {
+                meterFrames=0; stableCount=-1; decreaseAt=-1;
+            }
+            if (count<1 || count>6) { meterFrames=0; return; }
+            meterSeen=now;
+            if (meterSample!=count) { meterSample=count; meterFrames=0; }
+            if (++meterFrames!=2) return;
+            if (stableCount!=count)
+            {
+                decreaseAt=stableCount==count+1 ? now : -1;
+                stableCount=count;
+            }
+        }
+        private void MarkDead(int slot)
+        {
+            Dead[slot]=true; pendingSlot=-1; decreaseAt=-1;
+            if(Current==slot) Current=-1;
+            if(previous==slot) confirmedLive=false;
+        }
+        internal void Observe(Reading r,long now,int remaining=-1)
+        {
+            if (seenAt>=0 && now-seenAt>750) ForgetFace();
+            if (now-pendingAt>1200) pendingSlot=-1;
+            if (now-decreaseAt>450) decreaseAt=-1;
+            bool valid=r.Face.Confident && r.Face.Index<Dead.Length && r.Health!=Vital.Unknown;
+            if (valid && r.Health==Vital.Filled && r.Face.Index==pendingSlot)
+            {
+                pendingSlot=-1; decreaseAt=-1;
+            }
+            ObserveMeter(remaining,now);
+            if (pendingSlot>=0 && decreaseAt>=0) MarkDead(pendingSlot);
+            if (!valid)
             {
                 // Lost frames and changing animations are never evidence of death.
                 emptyFrames=0;
@@ -122,25 +183,31 @@ namespace SeerPin
                 return;
             }
             int slot=r.Face.Index;
-            if(slot!=previous) Forget();
+            if(slot!=previous) ForgetFace();
             previous=slot; seenAt=now;
             if(r.Health==Vital.Filled)
             {
                 emptyFrames=0;
-                if(++liveFrames>=2) { Current=slot; confirmedLive=true; }
-                if(liveFrames>=4 && !Manual[slot]) Dead[slot]=false;
+                ++liveFrames;
+                if(Manual[slot]) return;
+                if(Dead[slot] && liveFrames<4) return;
+                if(liveFrames>=2)
+                {
+                    Dead[slot]=false;
+                    if(lastEntry!=slot) { ++Appearances[slot]; lastEntry=slot; }
+                    Current=slot; confirmedLive=true;
+                }
             }
             else
             {
                 liveFrames=0;
                 if(!confirmedLive) return;
                 if(emptyFrames++==0) emptySince=now;
-                if(emptyFrames>=2 && now-emptySince>=100)
-                {
-                    Dead[slot]=true;
-                    Current=-1;
-                    confirmedLive=false;
-                }
+                pendingSlot=slot; pendingAt=now;
+                bool meterPresent=stableCount>=1 && now-meterSeen<=500;
+                long duration=now-emptySince;
+                bool sustained=emptyFrames>=3 && duration>=(meterPresent?550:220);
+                if(decreaseAt>=0 || sustained) MarkDead(slot);
             }
         }
     }
@@ -165,7 +232,8 @@ namespace SeerPin
         {
             fresh=false;
             if(candidate.Total<3) { candidate.Dispose(); return false; }
-            bool stable=now-pendingTime<1900 && candidate.Similar(pending);
+            bool stable=now-pendingTime<1900 && candidate.Similar(pending) &&
+                candidate.BanMask==pending.BanMask;
             if (!stable)
             {
                 Discard(); pending=candidate; pendingTime=now;
@@ -174,7 +242,7 @@ namespace SeerPin
             Discard();
             fresh=pinned==null || !InBp(now) || !candidate.Similar(pinned);
             lastBp=now;
-            if (fresh || candidate.Bans>pinned.Bans || candidate.Total>pinned.Total)
+            if (fresh || candidate.BanMask!=pinned.BanMask || candidate.Total>pinned.Total)
                 return true;
             candidate.Dispose();
             return false;
