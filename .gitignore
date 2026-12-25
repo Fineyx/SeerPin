@@ -1,0 +1,23 @@
+# Only source, documentation and generated synthetic previews are versioned.
+/build/
+/dist/
+/out/
+*.exe
+*.pdb
+*.dll
+*.zip
+*.png
+*.jpg
+*.jpeg
+*.bmp
+*.webp
+!docs/preview.png
+*.xml
+*.ini
+*.log
+*.user
+*.suo
+/.vs/
+/.vscode/
+/profile*
+/.env*

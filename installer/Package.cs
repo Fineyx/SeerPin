@@ -1,0 +1,270 @@
+using System;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Win32;
+
+namespace SeerPin.Installer
+{
+    // Only these three fixed filenames can be changed. The user profile lives elsewhere.
+    internal sealed class Package
+    {
+        internal const string Title="巅峰阵容钉", Version="1.1.0";
+        internal const string App=Title+".exe", Helper="SeerPin.Uninstall.exe";
+        private const string Receipt="SeerPin.receipt";
+        private const string Key=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\SeerPin";
+        internal readonly string Root;
+        private readonly string[] owned;
+        internal string AppPath { get { return owned[0]; } }
+        internal string UninstallPath { get { return owned[1]; } }
+        internal bool Installed { get { return File.Exists(owned[2]); } }
+
+        private static string UserFolder(Environment.SpecialFolder id)
+        {
+            string path=Environment.GetFolderPath(id,Environment.SpecialFolderOption.DoNotVerify);
+            if(String.IsNullOrWhiteSpace(path) || !Path.IsPathRooted(path))
+                throw new IOException("无法定位当前用户的系统目录。");
+            return path;
+        }
+        internal static Package ForUser()
+        {
+            return new Package(Path.Combine(UserFolder(Environment.SpecialFolder.LocalApplicationData),
+                "Programs","SeerPin"));
+        }
+        private static string DesktopLink { get { return Path.Combine(UserFolder(Environment.SpecialFolder.DesktopDirectory),Title+".lnk"); } }
+        internal bool HasDesktopLink { get { return File.Exists(DesktopLink); } }
+        private Package(string folder)
+        {
+            Root=Path.GetFullPath(folder);
+            owned=new[]{Path.Combine(Root,App),Path.Combine(Root,Helper),Path.Combine(Root,Receipt)};
+        }
+
+        private static string Hash(byte[] bytes)
+        {
+            using(var sha=SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-","");
+        }
+
+        private static byte[] Stamp(byte[] main,byte[] helper)
+        {
+            return Encoding.ASCII.GetBytes("SeerPin/1\n"+Hash(main)+"\n"+Hash(helper));
+        }
+
+        private static void CheckPath(string path)
+        {
+            FileAttributes attr;
+            try { attr=File.GetAttributes(path); }
+            catch(FileNotFoundException) { return; }
+            catch(DirectoryNotFoundException) { return; }
+            if((attr & FileAttributes.ReparsePoint)!=0) throw new IOException("检测到链接路径，未修改任何链接文件。");
+        }
+
+        private byte[][] Snapshot()
+        {
+            CheckPath(Root);
+            byte[][] data=new byte[3][];
+            for(int i=0;i<data.Length;i++)
+            {
+                CheckPath(owned[i]);
+                if(!File.Exists(owned[i])) continue;
+                if(new FileInfo(owned[i]).Length > (i==2 ? 512 : (64*1024*1024)))
+                    throw new IOException("安装目录中有无法确认归属的文件，请核对后重试。");
+                data[i]=File.ReadAllBytes(owned[i]);
+            }
+            if(data[0]==null && data[1]==null && data[2]==null) return data;
+            string[] stamp=data[2]==null ? new string[0] : Encoding.ASCII.GetString(data[2]).Split('\n');
+            if(stamp.Length!=3 || stamp[0]!="SeerPin/1" ||
+                (data[0]!=null && stamp[1]!=Hash(data[0])) || (data[1]!=null && stamp[2]!=Hash(data[1])))
+                throw new IOException("安装目录中有同名文件或文件已被修改。为保留这些文件，操作已停止。");
+            return data;
+        }
+
+        private static void WriteOne(string path,byte[] content)
+        {
+            CheckPath(path);
+            if(content==null) { File.Delete(path); return; }
+            string temp=Path.Combine(Path.GetDirectoryName(path),Guid.NewGuid().ToString("N")+".tmp");
+            try
+            {
+                using(var file=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                    file.Write(content,0,content.Length);
+                if(File.Exists(path)) File.Replace(temp,path,null);
+                else File.Move(temp,path);
+            }
+            finally { if(File.Exists(temp)) File.Delete(temp); }
+        }
+
+        // A failed update restores the previous binaries before leaving this method.
+        private void Apply(byte[] main,byte[] helper,Action integrate)
+        {
+            bool installing=main!=null;
+            var old=Snapshot();
+            if(!installing && old[2]==null) throw new IOException("未找到本用户的有效安装记录。");
+            if(installing) Directory.CreateDirectory(Root);
+            byte[][] next=installing ? new[]{main,helper,Stamp(main,helper)} : new byte[3][];
+            int changed=0;
+            try
+            {
+                for(;changed<owned.Length;changed++) WriteOne(owned[changed],next[changed]);
+                if(integrate!=null) integrate();
+            }
+            catch
+            {
+                for(int i=changed-1;i>=0;i--) WriteOne(owned[i],old[i]);
+                throw;
+            }
+            if(!installing)
+            {
+                // Non-recursive delete succeeds only if no unrelated content is present.
+                try { Directory.Delete(Root,false); }
+                catch(IOException) {}
+                catch(UnauthorizedAccessException) {}
+            }
+        }
+
+        private void Shortcut(string path,bool create)
+        {
+            CheckPath(path);
+            if(!create && !File.Exists(path)) return;
+            if(create) Directory.CreateDirectory(Path.GetDirectoryName(path));
+            dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
+            try
+            {
+                dynamic link=shell.CreateShortcut(path);
+                try
+                {
+                    if(File.Exists(path))
+                    {
+                        if(!String.Equals((string)link.TargetPath,AppPath,StringComparison.OrdinalIgnoreCase)) return;
+                        if(!create) File.Delete(path);
+                        return;
+                    }
+                    link.TargetPath=AppPath;
+                    link.WorkingDirectory=Root;
+                    link.IconLocation=AppPath+",0";
+                    link.Description="赛尔号巅峰之战 BP 阵容悬浮窗";
+                    link.Save();
+                }
+                finally { Marshal.FinalReleaseComObject(link); }
+            }
+            finally { Marshal.FinalReleaseComObject(shell); }
+        }
+
+        private void Register(bool install,bool desktop)
+        {
+            using(RegistryKey previous=Registry.CurrentUser.OpenSubKey(Key))
+            {
+                if(previous!=null && !String.Equals((string)previous.GetValue("InstallLocation"),Root,StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("已发现另一处同名的安装记录，未覆盖。");
+            }
+
+            string startLink=Path.Combine(UserFolder(Environment.SpecialFolder.Programs),Title+".lnk");
+            string deskLink=DesktopLink;
+            CheckPath(startLink);
+            CheckPath(deskLink);
+            byte[] previousStart=File.Exists(startLink) ? File.ReadAllBytes(startLink) : null;
+            byte[] previousDesk=File.Exists(deskLink) ? File.ReadAllBytes(deskLink) : null;
+            try
+            {
+                Shortcut(startLink,install);
+                Shortcut(deskLink,install && desktop);
+                if(install)
+                {
+                    using(RegistryKey item=Registry.CurrentUser.CreateSubKey(Key))
+                    {
+                        item.SetValue("InstallLocation",Root);
+                        item.SetValue("DisplayName",Title);
+                        item.SetValue("DisplayVersion",Version);
+                        item.SetValue("DisplayIcon",AppPath+",0");
+                        item.SetValue("Publisher","SeerPin");
+                        item.SetValue("UninstallString","\""+UninstallPath+"\"");
+                        item.SetValue("EstimatedSize",(int)((new FileInfo(AppPath).Length+new FileInfo(UninstallPath).Length+1023)/1024));
+                        item.SetValue("NoModify",1);
+                        item.SetValue("NoRepair",1);
+                    }
+                }
+                else Registry.CurrentUser.DeleteSubKey(Key,false);
+            }
+            catch
+            {
+                if(previousStart==null) Shortcut(startLink,false);
+                else if(!File.Exists(startLink)) WriteOne(startLink,previousStart);
+                if(previousDesk==null) Shortcut(deskLink,false);
+                else if(!File.Exists(deskLink)) WriteOne(deskLink,previousDesk);
+                throw;
+            }
+        }
+
+#if UNINSTALL
+        internal void Remove()
+        {
+            Apply(null,null,delegate { Register(false,false); });
+        }
+#else
+        private static byte[] ReadResource(string id)
+        {
+            using(var source=Assembly.GetExecutingAssembly().GetManifestResourceStream(id))
+            using(var buffer=new MemoryStream())
+            {
+                if(source==null) throw new InvalidDataException("安装包不完整。");
+                source.CopyTo(buffer);
+                return buffer.ToArray();
+            }
+        }
+        private static byte[][] Payload()
+        {
+            byte[] main=ReadResource("app.bin"),helper=ReadResource("remove.bin");
+            if(main.Length<2 || main[0]!=77 || main[1]!=90 || helper.Length<2 || helper[0]!=77 || helper[1]!=90 ||
+                Encoding.ASCII.GetString(ReadResource("hashes.txt"))!=Hash(main)+"\n"+Hash(helper))
+                throw new InvalidDataException("安装包校验失败，请重新下载。");
+            return new[]{main,helper};
+        }
+        internal void Install(bool desktop)
+        {
+            byte[][] payload=Payload();
+            Apply(payload[0],payload[1],delegate { Register(true,desktop); });
+        }
+
+        // No user shortcuts, registry or profile access. All files live in a fresh temporary directory.
+        internal static int Check()
+        {
+            var folder=Path.Combine(Path.GetTempPath(),"SeerPinCheck-"+Guid.NewGuid().ToString("N"));
+            var p=new Package(folder);
+            string unrelated=Path.Combine(folder,"keep.txt");
+            string link=Path.Combine(folder,"test.lnk");
+            try
+            {
+                byte[][] files=Payload();
+                p.Apply(new byte[]{1},new byte[]{2},null);
+                File.WriteAllText(unrelated,"unchanged");
+                p.Apply(files[0],files[1],null);
+                if(Hash(File.ReadAllBytes(p.AppPath))!=Hash(files[0]) ||
+                   Hash(File.ReadAllBytes(p.UninstallPath))!=Hash(files[1])) return 11;
+                p.Shortcut(link,true);
+                if(!File.Exists(link)) return 18;
+                try { p.Apply(new byte[]{3},new byte[]{4},delegate { throw new ApplicationException(); }); return 12; }
+                catch(ApplicationException) { }
+                if(Hash(File.ReadAllBytes(p.AppPath))!=Hash(files[0])) return 13;
+                p.Apply(null,null,delegate { p.Shortcut(link,false); });
+                if(File.Exists(link)) return 19;
+                if(File.Exists(p.AppPath) || File.Exists(p.UninstallPath) || p.Installed ||
+                    File.ReadAllText(unrelated)!="unchanged") return 14;
+                File.WriteAllText(p.AppPath,"other");
+                try { p.Apply(files[0],files[1],null); return 15; }
+                catch(IOException) {}
+                if(File.ReadAllText(p.AppPath)!="other") return 16;
+                return 0;
+            }
+            catch(Exception) { return 17; }
+            finally
+            {
+                foreach(string path in p.owned) if(File.Exists(path)) File.Delete(path);
+                if(File.Exists(link)) File.Delete(link);
+                if(File.Exists(unrelated)) File.Delete(unrelated);
+                if(Directory.Exists(folder)) Directory.Delete(folder,false);
+            }
+        }
+#endif
+    }
+}

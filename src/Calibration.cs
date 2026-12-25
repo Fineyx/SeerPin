@@ -1,0 +1,229 @@
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+
+namespace SeerPin
+{
+    internal static class Theme
+    {
+        public static readonly Color Base=Color.FromArgb(16,23,37), Panel=Color.FromArgb(24,34,52),
+            Light=Color.FromArgb(237,242,252), Sub=Color.FromArgb(159,177,204), Accent=Color.FromArgb(91,229,203),
+            Gold=Color.FromArgb(255,201,117), Border=Color.FromArgb(48,64,87);
+        internal static Font Typeface(float pixels, bool bold=false)
+        {
+            return new Font("Microsoft YaHei UI",pixels,bold ? FontStyle.Bold : FontStyle.Regular,GraphicsUnit.Pixel);
+        }
+        internal static void Text(Graphics g,string text, Rectangle rect,Color color,float size,bool bold=false,bool center=false)
+        {
+            using(var font=Typeface(size,bold))
+                TextRenderer.DrawText(g,text,font,rect,color,
+                    TextFormatFlags.NoPadding | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
+                    TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix |
+                    (center ? TextFormatFlags.HorizontalCenter : TextFormatFlags.Left));
+        }
+        internal static GraphicsPath Path(Rectangle r,int corner)
+        {
+            int d=corner*2;
+            GraphicsPath p=new GraphicsPath();
+            p.AddArc(r.Left,r.Top,d,d,180,90); p.AddArc(r.Right-d,r.Top,d,d,270,90);
+            p.AddArc(r.Right-d,r.Bottom-d,d,d,0,90); p.AddArc(r.Left,r.Bottom-d,d,d,90,90);
+            p.CloseFigure();
+            return p;
+        }
+        internal static void Round(Graphics g, Rectangle r,Color color,int corner)
+        {
+            using (var p=Path(r,corner))
+            using (Brush b=new SolidBrush(color)) g.FillPath(b,p);
+        }
+    }
+
+    // The image is frozen. The player can continue the match while marking it.
+    internal sealed class Calibration : Form
+    {
+        readonly Bitmap image;
+        readonly bool battle;
+        readonly Board lineup;
+        string faceStatus="";
+        readonly Rectangle[] boxes=new Rectangle[2];
+        int step;
+        Rectangle view;
+        Point start;
+        bool drawing;
+        readonly Button confirm, back, cancel;
+        internal Profile Result;
+        internal Rectangle Grid { get { return Images.ExpandGrid(boxes[0]); } }
+
+        internal Calibration(Bitmap frame,bool isBattle, Profile saved,Board pin)
+        {
+            image=frame;
+            battle=isBattle;
+            lineup=pin;
+            Result=saved.Copy();
+            Text=battle ? "战斗校准  ·  巅峰阵容钉" : "BP 校准  ·  巅峰阵容钉";
+            StartPosition=FormStartPosition.CenterScreen;
+            MaximizeBox=true;
+            TopMost=true; KeyPreview=true;
+            AutoScaleMode=AutoScaleMode.None;
+            DoubleBuffered=true; ResizeRedraw=true;
+            BackColor=Theme.Base;
+            var area=Screen.FromPoint(Cursor.Position).WorkingArea;
+            MinimumSize=new Size(660,425);
+            ClientSize=new Size(Math.Min(area.Width-60,Math.Max(900,frame.Width+20)),
+                Math.Min(area.Height-80,Math.Max(560,frame.Height+146)));
+            confirm=ActionButton("下一步",true);
+            back=ActionButton("上一步",false);
+            cancel=ActionButton("取消",false);
+            confirm.Click+=delegate { Advance(); };
+            back.Click+=delegate { step=0; UpdateActions(); };
+            cancel.DialogResult=DialogResult.Cancel;
+            CancelButton=cancel; AcceptButton=confirm;
+            if(battle)
+                Battle.GetRegions(image.Size,saved,out boxes[0],out boxes[1]);
+            else if(saved.HasMarker)
+            {
+                var all=saved.Grid.Fit(image.Size);
+                boxes[0]=Rectangle.Union(Images.Card(all,0),Images.Card(all,11));
+                boxes[1]=saved.Marker.Fit(image.Size);
+            }
+            UpdateActions();
+        }
+        private Button ActionButton(string label,bool primary)
+        {
+            Button b=new Button();
+            b.Text=label; b.FlatStyle=FlatStyle.Flat;
+            b.FlatAppearance.BorderSize=0;
+            b.BackColor=primary?Theme.Accent:Theme.Panel;
+            b.ForeColor=primary?Theme.Base:Theme.Light;
+            b.Font=Theme.Typeface(14,true); b.Size=new Size(100,35);
+            b.Cursor=Cursors.Hand;
+            Controls.Add(b);
+            return b;
+        }
+        private void Advance()
+        {
+            if(!Valid())return;
+            if(step==0){step++; UpdateActions(); return;}
+            if (battle)
+            {
+                Result.Face=new RegionBox(boxes[0],image.Size);
+                Result.Hp=new RegionBox(boxes[1],image.Size);
+            }
+            else
+            {
+                Result.Grid=new RegionBox(Grid,image.Size);
+                Result.Marker=new RegionBox(boxes[1],image.Size);
+                Result.MarkPixels=Profile.Signature(image,boxes[1]);
+            }
+            DialogResult=DialogResult.OK;
+        }
+        private bool Valid()
+        {
+            Rectangle r=boxes[step];
+            if(!new Rectangle(Point.Empty,image.Size).Contains(r)) return false;
+            if(battle) return step==0 ? (r.Width>=25 && r.Height>=25 && r.Width<r.Height*1.45 && r.Height<r.Width*1.45) :
+                (r.Width>=30 && r.Height>=2 && r.Width>r.Height*3);
+            if(step==0) return r.Width>=140 && r.Height>=120;
+            return r.Width>=8 && r.Height>=10 && r.Width<image.Width*.3 && r.Height<image.Height*.3;
+        }
+        private void UpdateActions()
+        {
+            if (battle && step==0 && !drawing && Valid() && lineup!=null)
+            {
+                Match m=Matcher.Identify(image,boxes[0],lineup);
+                faceStatus=m.Confident ? "匹配到阵容第 "+(m.Index+1)+" 格，请核对头像" : "未匹配，请检查头像或本局阵容";
+            }
+            confirm.Text=step==0?"下一步":"保存";
+            confirm.Enabled=Valid() && !drawing;
+            back.Visible=step==1;
+            Invalidate();
+        }
+        private Point ToImage(Point p)
+        {
+            return new Point(Math.Min(image.Width,Math.Max(0,(int)Math.Round((p.X-view.X)*image.Width/(double)view.Width))),
+                Math.Min(image.Height,Math.Max(0,(int)Math.Round((p.Y-view.Y)*image.Height/(double)view.Height))));
+        }
+        private Rectangle ToView(Rectangle r)
+        {
+            float w=view.Width/(float)image.Width,h=view.Height/(float)image.Height;
+            return Rectangle.Round(new RectangleF(view.X+r.X*w,view.Y+r.Y*h,r.Width*w,r.Height*h));
+        }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if(e.Button!=MouseButtons.Left || !view.Contains(e.Location)) return;
+            drawing=true; Capture=true;
+            start=ToImage(e.Location);
+            boxes[step]=Rectangle.Empty; UpdateActions();
+        }
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            Cursor=view.Contains(e.Location)?Cursors.Cross:Cursors.Default;
+            if (!drawing) return;
+            Point end=ToImage(e.Location);
+            boxes[step]=Rectangle.FromLTRB(Math.Min(start.X,end.X),Math.Min(start.Y,end.Y),Math.Max(start.X,end.X),Math.Max(start.Y,end.Y));
+            UpdateActions();
+        }
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            if(!drawing) return;
+            OnMouseMove(e);
+            drawing=false; Capture=false;
+            UpdateActions();
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            Graphics g=e.Graphics;
+            int w=ClientSize.Width,h=ClientSize.Height;
+            if(w<180 || h<210) return;
+            double s=Math.Min((w-20)/(double)image.Width,(h-144)/(double)image.Height);
+            int pw=(int)(image.Width*s), ph=(int)(image.Height*s);
+            view=new Rectangle((w-pw)/2,78+(h-144-ph)/2,pw,ph);
+            string hint, title;
+            if (battle && step==0)
+            {
+                title="框选右上角的对方出战头像";
+                hint="沿图像内缘拖出正方形，避开外框和名字。默认框已对准时，直接点下一步。";
+            }
+            else if (battle)
+            {
+                title="框选对方血条的填充区域";
+                hint="紧贴血条右端，向左框到血条中部。只取彩色条的高度，避开边框、文字和数字。";
+            }
+            else if(step==0)
+            {
+                title="框选对方 4 列 × 3 行卡片";
+                hint="从第一张卡片左上角拖到最后一格右下角，包含名字和空位。检查每个小框是否对齐。";
+            }
+            else
+            {
+                title="框选 BP 界面的固定标记";
+                hint="只框竖排的「对方」两字和少量蓝色背景。避开玩家名称、段位、倒计时和精灵。";
+            }
+            Theme.Text(g,(step+1)+" / 2",new Rectangle(18,12,59,29),Theme.Accent,16,true);
+            Theme.Text(g,title,new Rectangle(78,12,w-100,29),Theme.Light,19,true);
+            Theme.Text(g,hint,new Rectangle(18,43,w-35,26),Theme.Sub,14);
+            g.DrawImage(image,view);
+            for(int i=0;i<=step;i++)
+            {
+                Rectangle r=boxes[i]; if (r.Width==0 || r.Height==0)continue;
+                using(var pen=new Pen(i==step?Theme.Accent:Theme.Gold,2))
+                {
+                    g.DrawRectangle(pen,ToView(r));
+                    if (i==0 && !battle)
+                        for(int j=0;j<12;j++) g.DrawRectangle(pen,ToView(Images.Card(Grid,j)));
+                }
+            }
+            Rectangle sel=boxes[step];
+            string info=sel.IsEmpty?"在画面上按住鼠标左键拖动":(sel.Width+" × "+sel.Height+" px   ·   "+(Valid()?"可重新拖动调整":"请按提示重新框选"));
+            if(!drawing && Valid() && battle && step==0 && lineup!=null) info=faceStatus;
+            if(!drawing && Valid() && battle && step==1)
+            {
+                Vital status=Battle.ReadBar(image,sel);
+                info=status==Vital.Filled?"已识别到彩色血条":status==Vital.Empty?"识别为空血条，请核对位置":"未识别到血条，请核对位置";
+            }
+            Theme.Text(g,info,new Rectangle(18,h-51,w-370,34),Theme.Sub,13);
+            confirm.Location=new Point(w-118,h-51); back.Location=new Point(w-226,h-51); cancel.Location=new Point(w-(step==0?226:334),h-51);
+        }
+    }
+}
