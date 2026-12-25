@@ -25,8 +25,12 @@ try {
     & $compiler @flags "/out:$target" "/resource:$app,app.bin" "/resource:$helper,remove.bin" "/resource:$hashes,hashes.txt" @files
     if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
     # Exercise the actual embedded files. This switch never creates Windows uninstall entries.
-    $check = Start-Process -FilePath $target -ArgumentList '--self-check' -WindowStyle Hidden -PassThru -Wait
-    if ($check.ExitCode -ne 0) { throw "Setup self-check failed ($($check.ExitCode))" }
+    $log = Join-Path $scratch 'self-check.log'
+    $check = Start-Process -FilePath $target -ArgumentList "--self-check `"$log`"" -WindowStyle Hidden -PassThru -Wait
+    if ($check.ExitCode -ne 0) {
+        $detail = if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Raw } else { '(no diagnostic log)' }
+        throw "Setup self-check failed ($($check.ExitCode)): $detail"
+    }
     Write-Output "Setup self-check passed. $target"
 }
 finally {

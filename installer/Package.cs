@@ -227,7 +227,7 @@ namespace SeerPin.Installer
         }
 
         // No user shortcuts, registry or profile access. All files live in a fresh temporary directory.
-        internal static int Check()
+        internal static int Check(string log)
         {
             var folder=Path.Combine(Path.GetTempPath(),"SeerPinCheck-"+Guid.NewGuid().ToString("N"));
             var p=new Package(folder);
@@ -256,7 +256,15 @@ namespace SeerPin.Installer
                 if(File.ReadAllText(p.AppPath)!="other") return 16;
                 return 0;
             }
-            catch(Exception) { return 17; }
+            catch(Exception e)
+            {
+                // The installer is a GUI binary, so CI needs a file to read the reason.
+                if(log.Length>0)
+                {
+                    try { File.WriteAllText(log,e.ToString()); } catch { }
+                }
+                return 17;
+            }
             finally
             {
                 foreach(string path in p.owned) if(File.Exists(path)) File.Delete(path);

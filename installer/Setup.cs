@@ -23,7 +23,7 @@ namespace SeerPin.Installer
         private static int Main(string[] args)
         {
 #if !UNINSTALL
-            if(args.Length==1 && args[0]=="--self-check") return Package.Check();
+            if(args.Length>=1 && args[0]=="--self-check") return Package.Check(args.Length>1 ? args[1] : "");
 #endif
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
