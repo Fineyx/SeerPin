@@ -7,7 +7,7 @@ using System.Windows.Forms;
 
 namespace SeerPin
 {
-    internal enum Request { Watch, Capture, SetBp, SetBattle, TeamSix, TeamThree }
+    internal enum Request { Watch, Capture, SetBp, SetBattle, TeamSix, TeamThree, SetInfo }
 
     internal sealed class Observation : IDisposable
     {
@@ -20,11 +20,16 @@ namespace SeerPin
         internal bool Measured;
         internal bool Captured;
         internal int Remaining=-1;
+        internal Bitmap InfoName, InfoId;
+        internal string InfoDigits;
+        internal int InfoSig;
         internal long Time;
         public void Dispose()
         {
             if(Frame!=null) Frame.Dispose();
             if(Candidate!=null) Candidate.Dispose();
+            if(InfoName!=null) InfoName.Dispose();
+            if(InfoId!=null) InfoId.Dispose();
         }
     }
 
@@ -46,6 +51,9 @@ namespace SeerPin
         private DeathTracker tracker=new DeathTracker(), savedTracker;
         private Board savedBoard;
         private bool savedPause;
+        private Bitmap infoName, infoId, savedInfoName, savedInfoId;
+        private string infoDigits="", savedInfoDigits="";
+        private int infoSig, savedInfoSig;
         private readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();
         private Profile profile=Profile.Load();
         private bool busy, paused, modal, placed, demo;
@@ -119,6 +127,10 @@ namespace SeerPin
             session.Discard();
             if(board!=null) board.Dispose();
             if(savedBoard!=null) savedBoard.Dispose();
+            if(infoName!=null) infoName.Dispose();
+            if(infoId!=null) infoId.Dispose();
+            if(savedInfoName!=null) savedInfoName.Dispose();
+            if(savedInfoId!=null) savedInfoId.Dispose();
             if(initialized) Save();
             base.OnFormClosed(e);
         }
@@ -190,7 +202,12 @@ namespace SeerPin
                     if(obs.Frame!=null && action==Request.Watch)
                     {
                         Rectangle grid=scan?snapshot.Locate(obs.Frame):Rectangle.Empty;
-                        if (!grid.IsEmpty) obs.Candidate=new Board(obs.Frame,grid);
+                        if (!grid.IsEmpty)
+                        {
+                            obs.Candidate=new Board(obs.Frame,grid);
+                            OpponentInfo.Capture(obs.Frame,snapshot,grid,
+                                out obs.InfoName,out obs.InfoId,out obs.InfoDigits,out obs.InfoSig);
+                        }
                         else if(read)
                         {
                             obs.Reading=Battle.Read(obs.Frame,current,snapshot);
@@ -242,7 +259,14 @@ namespace SeerPin
             {
                 bool fresh;
                 Board candidate=obs.Candidate; obs.Candidate=null;
-                if(session.Accept(candidate,board,obs.Time,out fresh)) SetBoard(candidate,fresh);
+                if(session.Accept(candidate,board,obs.Time,out fresh))
+                {
+                    SetBoard(candidate,fresh);
+                    if(fresh) ClearInfo();
+                }
+                // The banner can load after the lineup is already pinned, so the
+                // opponent card is refreshed on every BP scan until it settles.
+                if(obs.InfoName!=null && obs.InfoSig!=infoSig) SetInfo(obs);
                 status=board==null?"正在确认 BP":"已钉住对方阵容";
             }
             else if(obs.Measured)
@@ -265,10 +289,27 @@ namespace SeerPin
             else tracker.Forget();
             PanelSize(); Invalidate();
         }
+        private void SetInfo(Observation obs)
+        {
+            if(infoName!=null) infoName.Dispose();
+            if(infoId!=null) infoId.Dispose();
+            infoName=obs.InfoName; infoId=obs.InfoId;
+            infoDigits=obs.InfoDigits ?? ""; infoSig=obs.InfoSig;
+            obs.InfoName=null; obs.InfoId=null;
+            PanelSize(); Invalidate();
+        }
+        private void ClearInfo()
+        {
+            if(infoName==null && infoId==null && infoDigits.Length==0 && infoSig==0) return;
+            if(infoName!=null) infoName.Dispose();
+            if(infoId!=null) infoId.Dispose();
+            infoName=infoId=null; infoDigits=""; infoSig=0;
+            PanelSize(); Invalidate();
+        }
         private void ClearBoard()
         {
             if(demo) { EndDemo(); return; }
-            session.Discard(); SetBoard(null,true);
+            session.Discard(); SetBoard(null,true); ClearInfo();
             status="等待进入 BP";
             next=nextBp=0;
         }
@@ -300,6 +341,8 @@ namespace SeerPin
                     if(rect.IsEmpty){Notify("未能定位示例阵容"); return;}
                     Board sample=new Board(pic,rect);
                     savedBoard=board; savedTracker=tracker; savedPause=paused;
+                    savedInfoName=infoName; savedInfoId=infoId; savedInfoDigits=infoDigits; savedInfoSig=infoSig;
+                    infoName=infoId=null; infoDigits=""; infoSig=0;
                     board=null; tracker=new DeathTracker();
                     paused=demo=true;
                     session.Discard();
@@ -323,6 +366,11 @@ namespace SeerPin
             savedTracker=null;
             SetBoard(savedBoard,false);
             savedBoard=null;
+            if(infoName!=null) infoName.Dispose();
+            if(infoId!=null) infoId.Dispose();
+            infoName=savedInfoName; infoId=savedInfoId; infoDigits=savedInfoDigits; infoSig=savedInfoSig;
+            savedInfoName=savedInfoId=null; savedInfoDigits=""; savedInfoSig=0;
+            PanelSize();
             next=nextBp=until=0;
             status=board==null?"等待进入 BP":"等待对方出战";
         }
@@ -333,6 +381,7 @@ namespace SeerPin
             {
                 bool battle=action==Request.SetBattle;
                 int teamSize=action==Request.TeamSix?6:action==Request.TeamThree?3:0;
+                bool info=action==Request.SetInfo;
                 Rectangle grid=Rectangle.Empty;
                 if(action==Request.Capture)
                 {
@@ -340,7 +389,7 @@ namespace SeerPin
                 }
                 if (grid.IsEmpty)
                 {
-                    using(var dlg=new Calibration(frame,battle,profile,demo ? null : board,teamSize))
+                    using(var dlg=new Calibration(frame,battle,profile,demo ? null : board,teamSize,info))
                     {
                         if(dlg.ShowDialog(this)!=DialogResult.OK) return;
                         profile=dlg.Result; Save();
@@ -348,6 +397,12 @@ namespace SeerPin
                         {
                             tracker.Forget();
                             Notify(battle?"战斗校准已保存":"已启用 "+teamSize+" 枚标记辅助判断");
+                            return;
+                        }
+                        if(info)
+                        {
+                            ClearInfo();
+                            Notify("对方名字和米米号区域已保存");
                             return;
                         }
                         grid=dlg.Grid;
@@ -383,6 +438,7 @@ namespace SeerPin
             menu.Items.Add(new ToolStripSeparator());
             Item("框选 BP 和标记",delegate { Queue(Request.SetBp); },"Ctrl+Alt+G");
             Item("校准出战头像和血条",delegate { Queue(Request.SetBattle); },"Ctrl+Alt+H");
+            Item("校准对方名字和米米号",delegate { Queue(Request.SetInfo); });
             Item("用战斗截图校准…",delegate { Import(true); });
             var teamItem=Item("剩余精灵标记辅助判断",delegate {});
             teamItem.DropDownItems.Add("框选 6 枚亮点…",null,delegate { Queue(Request.TeamSix); });
@@ -395,7 +451,8 @@ namespace SeerPin
                 revision++;
                 profile.Grid=profile.Marker=profile.Face=profile.Hp=new RegionBox();
                 profile.MarkPixels=null; profile.Team=new RegionBox(); profile.TeamBaseline=null;
-                session.Discard(); tracker.Forget();
+                profile.InfoName=profile.InfoId=new RegionBox();
+                session.Discard(); tracker.Forget(); ClearInfo();
                 Save(); Notify("已恢复默认识别区域");
             });
             screenItem=Item("强制前台取景",delegate {

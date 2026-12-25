@@ -32,6 +32,8 @@ namespace SeerPin
         public RegionBox Team;
         public byte[] TeamBaseline;
         public bool HasTeam { get { return Team.Valid && TeamBaseline!=null && TeamBaseline.Length>0; } }
+        public RegionBox InfoName, InfoId;
+        public bool HasInfo { get { return InfoName.Valid && InfoId.Valid; } }
         public bool ForceScreen;
         public int CardWidth = 78;
         public int OpacityPercent = 100;
@@ -175,9 +177,11 @@ namespace SeerPin
     internal sealed class Board : IDisposable
     {
         internal readonly Card[] Cards = new Card[12];
+        internal readonly Rectangle Grid;
         internal int Total, Bans, BanMask;
         internal Board(Bitmap frame,Rectangle grid)
         {
+            Grid=grid;
             for (int i=0;i<12;i++)
             {
                 var card = new Card(frame,grid,i);

@@ -290,7 +290,22 @@ namespace SeerPin
                         Action<bool,string> check=delegate(bool ok,string name) { Check(ok,name); };
                         HudChecks.Run(src,grid,board,check);
                         TeamMeterChecks.Run(check);
+                        InfoChecks.Run(check);
                         Sessions(src,grid,board);
+                    }
+                }
+                if (args.Length>1)
+                {
+                    // Optional real screenshot with a loaded opponent banner.
+                    using (var shot=new Bitmap(args[1]))
+                    {
+                        var grid=BpFinder.Find(shot);
+                        Bitmap name,idImage; string digits; int sig;
+                        OpponentInfo.Capture(shot,new Profile(),grid,out name,out idImage,out digits,out sig);
+                        Console.WriteLine("opponent banner: grid "+grid+" 米米号 "+(digits??"(unread)"));
+                        Check(name!=null && digits!=null && digits.Length>=5,"opponent banner on "+args[1]);
+                        if(name!=null) name.Dispose();
+                        if(idImage!=null) idImage.Dispose();
                     }
                 }
             }

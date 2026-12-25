@@ -13,9 +13,11 @@ namespace SeerPin
         static readonly Color SeenColor=Color.FromArgb(116,184,255);
         static readonly Color DeadColor=Color.FromArgb(255,123,130);
         int CardHeight {get {return (int)Math.Round(WidthPerCard*158/128.0);}}
+        int InfoBar { get { return infoName!=null ? 38 : 0; } }
+        Rectangle InfoStrip() { return new Rectangle(Pad,Header,ClientSize.Width-2*Pad,32); }
         Rectangle Tile(int i)
         {
-            return new Rectangle(Pad+(i%4)*(WidthPerCard+Gap), Header+(i/4)*(CardHeight+Gap),
+            return new Rectangle(Pad+(i%4)*(WidthPerCard+Gap), Header+InfoBar+(i/4)*(CardHeight+Gap),
                 WidthPerCard,CardHeight);
         }
         private Rectangle ActionArea(int i)
@@ -30,8 +32,11 @@ namespace SeerPin
             for(int i=12;i<=(board==null?18:14);i++)
                 if(ActionArea(i).Contains(pt))return i;
             if(board!=null)
+            {
+                if(infoName!=null && InfoStrip().Contains(pt)) return 19;
                 for(int i=0;i<12;i++)
                     if(Tile(i).Contains(pt) && board.Cards[i].Present && !board.Cards[i].Banned)return i;
+            }
             return -1;
         }
         void ResizeCards(int amount)
@@ -109,7 +114,18 @@ namespace SeerPin
                 case 16: Import(false); break;
                 case 17: Queue(Request.SetBattle); break;
                 case 18: Demo(); break;
+                case 19: CopyId(); break;
             }
+        }
+        private void CopyId()
+        {
+            if(infoDigits.Length==0) { Notify("未识别出米米号，可查看上方小图",2600); return; }
+            try
+            {
+                Clipboard.SetText(infoDigits);
+                Notify("已复制米米号  "+infoDigits,2600);
+            }
+            catch(Exception) { Notify("复制失败，请稍后重试",2600); }
         }
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -140,6 +156,7 @@ namespace SeerPin
                 Theme.Text(g,"登场 "+tracker.SeenCount,new Rectangle(left,12,badge,22),SeenColor,12,true,true);
             }
             DrawActions(g);
+            if(infoName!=null) DrawInfo(g);
             bool notifying=until>Now;
             string message=notifying?notice:demo?(w<315?"示例  ·  点 ▶ 返回":"示例  ·  点 ▶ 返回自动识别"):paused?"已暂停":status;
             if(!notifying && passThrough && w<326) message="穿透  ·  Ctrl+Alt+L";
@@ -165,6 +182,38 @@ namespace SeerPin
             {
                 Theme.Text(g,"禁用 "+board.Bans,new Rectangle(w-117,h-38,51,34),Theme.Light,12,true,true);
                 Theme.Text(g,"阵亡 "+tracker.Count,new Rectangle(w-62,h-38,51,34),tracker.Count>0?DeadColor:Theme.Light,12,true,true);
+            }
+        }
+        // The opponent card: the cropped nickname on the left and either the
+        // recognized 米米号 or its cropped pixels on the right.
+        void DrawInfo(Graphics g)
+        {
+            Rectangle strip=InfoStrip();
+            Theme.Round(g,strip,Theme.Panel,7);
+            int x=strip.X+6;
+            if(infoName!=null)
+            {
+                int nh=26, nw=Math.Min(strip.Width/2,infoName.Width*nh/Math.Max(1,infoName.Height));
+                var target=new Rectangle(x,strip.Y+(strip.Height-nh)/2,nw,nh);
+                using(GraphicsPath clip=Theme.Path(target,4))
+                {
+                    GraphicsState state=g.Save(); g.SetClip(clip,CombineMode.Intersect);
+                    g.DrawImage(infoName,target);
+                    g.Restore(state);
+                }
+                x=target.Right+8;
+            }
+            int room=strip.Right-x-6;
+            if(room<=10) return;
+            if(infoDigits.Length>0)
+            {
+                string label=room<infoDigits.Length*9+44 ? infoDigits : "米米号 "+infoDigits;
+                Theme.Text(g,label,new Rectangle(x,strip.Y,room,strip.Height),Theme.Gold,13,true);
+            }
+            else if(infoId!=null)
+            {
+                int ih=20, iw=Math.Min(room,infoId.Width*ih/Math.Max(1,infoId.Height));
+                g.DrawImage(infoId,new Rectangle(x,strip.Y+(strip.Height-ih)/2,iw,ih));
             }
         }
         void DrawActions(Graphics g)

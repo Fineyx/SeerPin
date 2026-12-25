@@ -43,6 +43,7 @@ namespace SeerPin
     {
         readonly Bitmap image;
         readonly bool battle;
+        readonly bool pickInfo;
         readonly Board lineup;
         readonly int teamSize;
         byte[] sampleTeam;
@@ -56,15 +57,17 @@ namespace SeerPin
         internal Profile Result;
         internal Rectangle Grid { get { return Images.ExpandGrid(boxes[0]); } }
 
-        internal Calibration(Bitmap frame,bool isBattle, Profile saved,Board pin,int teamCount=0)
+        internal Calibration(Bitmap frame,bool isBattle, Profile saved,Board pin,int teamCount=0,bool info=false)
         {
             image=frame;
             battle=isBattle;
+            pickInfo=info;
             teamSize=teamCount;
             lineup=pin;
             Result=saved.Copy();
             Text=battle ? "战斗校准  ·  巅峰阵容钉" : "BP 校准  ·  巅峰阵容钉";
             if(teamSize!=0) Text="剩余精灵标记校准  ·  巅峰阵容钉";
+            if(pickInfo) Text="对方信息校准  ·  巅峰阵容钉";
             StartPosition=FormStartPosition.CenterScreen;
             MaximizeBox=true;
             TopMost=true; KeyPreview=true;
@@ -82,7 +85,20 @@ namespace SeerPin
             back.Click+=delegate { step=0; UpdateActions(); };
             cancel.DialogResult=DialogResult.Cancel;
             CancelButton=cancel; AcceptButton=confirm;
-            if(teamSize!=0)
+            if(pickInfo)
+            {
+                if(saved.HasInfo)
+                {
+                    boxes[0]=saved.InfoName.Fit(image.Size);
+                    boxes[1]=saved.InfoId.Fit(image.Size);
+                }
+                else if(pin!=null)
+                {
+                    boxes[0]=OpponentInfo.NameBox(saved,pin.Grid,image.Size);
+                    boxes[1]=OpponentInfo.IdBox(saved,pin.Grid,image.Size);
+                }
+            }
+            else if(teamSize!=0)
             {
                 if(saved.HasTeam) boxes[0]=saved.Team.Fit(image.Size);
             }
@@ -111,6 +127,14 @@ namespace SeerPin
         private void Advance()
         {
             if(!Valid())return;
+            if(pickInfo)
+            {
+                if(step==0){step++; UpdateActions(); return;}
+                Result.InfoName=new RegionBox(boxes[0],image.Size);
+                Result.InfoId=new RegionBox(boxes[1],image.Size);
+                DialogResult=DialogResult.OK;
+                return;
+            }
             if(teamSize!=0)
             {
                 if(sampleTeam==null)return;
@@ -137,6 +161,8 @@ namespace SeerPin
         {
             Rectangle r=boxes[step];
             if(!new Rectangle(Point.Empty,image.Size).Contains(r)) return false;
+            if(pickInfo) return step==0 ? (r.Width>=24 && r.Height>=10 && r.Width<=image.Width/2 && r.Height<=image.Height/8) :
+                (r.Width>=24 && r.Height>=6 && r.Width<=image.Width/2 && r.Height<=image.Height/10);
             if(teamSize!=0)return r.Width>=teamSize*6 && r.Height>=6 && r.Height<image.Height/5;
             if(battle) return step==0 ? (r.Width>=25 && r.Height>=25 && r.Width<r.Height*1.45 && r.Height<r.Width*1.45) :
                 (r.Width>=30 && r.Height>=2 && r.Width>r.Height*3);
@@ -203,7 +229,17 @@ namespace SeerPin
             int pw=(int)(image.Width*s), ph=(int)(image.Height*s);
             view=new Rectangle((w-pw)/2,78+(h-144-ph)/2,pw,ph);
             string hint, title;
-            if (teamSize!=0)
+            if (pickInfo && step==0)
+            {
+                title="框选对方的名字";
+                hint="框住 BP 界面对方横幅上的昵称，避开左侧段位和右侧「对方」标签。";
+            }
+            else if (pickInfo)
+            {
+                title="框选对方的米米号";
+                hint="框住昵称下方的金色数字，整行全部包含，不要带入上下图标。";
+            }
+            else if (teamSize!=0)
             {
                 title="框选对方的 "+teamSize+" 枚剩余精灵标记";
                 hint="请在开局全部亮起时紧框整排，保留完整圆点，避开数字。每格中心应对准一枚亮点。";
@@ -247,7 +283,7 @@ namespace SeerPin
                             g.DrawLine(pen,x,strip.Top,x,strip.Bottom);
                         }
                     }
-                    else if (i==0 && !battle)
+                    else if (i==0 && !battle && !pickInfo)
                         for(int j=0;j<12;j++) g.DrawRectangle(pen,ToView(Images.Card(Grid,j)));
                 }
             }
@@ -255,6 +291,11 @@ namespace SeerPin
             string info=sel.IsEmpty?"在画面上按住鼠标左键拖动":(sel.Width+" × "+sel.Height+" px   ·   "+(Valid()?"可重新拖动调整":"请按提示重新框选"));
             if(teamSize!=0 && !drawing && !sel.IsEmpty)
                 info=sampleTeam!=null ? "已识别 "+teamSize+" 枚亮点，请核对位置" : "无法确认整排亮点，请在满员时重新框选";
+            if(!drawing && Valid() && pickInfo && step==1)
+            {
+                string read=IdDigits.Read(image,sel);
+                info=read!=null ? "识别到米米号  "+read : "未识别到完整数字，请紧框整行米米号";
+            }
             if(!drawing && Valid() && battle && step==0 && lineup!=null) info=faceStatus;
             if(!drawing && Valid() && battle && step==1)
             {
