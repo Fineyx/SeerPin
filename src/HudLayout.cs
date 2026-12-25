@@ -85,21 +85,23 @@ namespace SeerPin
             return Math.Abs(a[0]-b[0])+Math.Abs(a[1]-b[1])+Math.Abs(a[2]-b[2]);
         }
 
-        // A dark blue screen alone is not evidence of zero HP. Require a
-        // narrow strip with contrasting top and bottom edges over many columns.
-        private static bool OnStrip(byte* pixel,int step)
+        // A dark blue screen alone is not evidence of zero HP. Require an interior
+        // band (uniform over +-3 rows, so thin name-banner borders are rejected)
+        // with contrasting top and bottom edges over many columns.
+        private static bool OnStrip(byte* pixel,int step,int thin)
         {
             return (Battle.IsTrack(pixel[2],pixel[1],pixel[0]) || Battle.IsFill(pixel[2],pixel[1],pixel[0]))
-                && Difference(pixel,pixel-step)>=24 && Difference(pixel,pixel+step)>=24;
+                && Difference(pixel,pixel-step)>=24 && Difference(pixel,pixel+step)>=24
+                && Difference(pixel,pixel-thin)<40 && Difference(pixel,pixel+thin)<40;
         }
 
         private static double Align(BitmapData data,ref Rectangle face,ref Rectangle hp)
         {
             if(hp.Width<55 || face.Width<24 || face.Right>data.Width || face.Top<0) return 0;
             int height=hp.Height, center=hp.Y+height/2;
-            int limit=Math.Max(3,face.Width/6);
-            int pad=Math.Max(2,(int)Math.Round(height*.84));
-            int step=data.Stride*pad;
+            int limit=Math.Max(3,face.Width/5);
+            int pad=Math.Max(3,(int)Math.Round(height*.84));
+            int step=data.Stride*pad, thin=data.Stride*3;
             int y0=Math.Max(pad,center-limit),y1=Math.Min(data.Height-pad-1,center+limit);
             int x0=hp.Right-limit-2,x1=Math.Min(data.Width-1,hp.Right+limit);
             if(hp.Left<0 || x0<0 || x0>=x1) return 0;
@@ -114,7 +116,7 @@ namespace SeerPin
                 for(int i=16;i<46;i++)
                 {
                     int x=hp.Left+hp.Width*i/50;
-                    if(OnStrip(row+x*4,step)) hits++;
+                    if(OnStrip(row+x*4,step,thin)) hits++;
                 }
                 if(hits<22) continue;
                 double score=hits-2.0*Math.Abs(y-center)/limit;
@@ -125,7 +127,7 @@ namespace SeerPin
             // Stopping at the nominal x would discard the sliver left at 1 HP.
             byte* scan=(byte*)data.Scan0+line*data.Stride;
             int end=x0;
-            while(end<=x1 && OnStrip(scan+end*4,step)) end++;
+            while(end<=x1 && OnStrip(scan+end*4,step,thin)) end++;
             if(end<=x0+1 || end>x1) return 0;
             int dx=end-hp.Right,dy=line-center;
             face.Offset(dx,dy);

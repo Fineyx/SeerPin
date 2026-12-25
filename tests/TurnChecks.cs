@@ -30,7 +30,8 @@ namespace SeerPin
                     for(int k=0;k<6;k++)
                     {
                         double x=side==0 ? cx-inner-(5-k)*pitch : cx+inner+k*pitch;
-                        if(!lit[k]) { DrawIcon(g,x,cy,scale,Color.FromArgb(48,54,72),0.8); continue; }
+                        // Dead icons are dark slate-grey outlines (measured ~76,89,110).
+                        if(!lit[k]) { DrawIcon(g,x,cy,scale,Color.FromArgb(76,89,110),0.8); continue; }
                         bool isActive=k==active && side==1;
                         DrawIcon(g,x,cy,scale,isActive?Color.FromArgb(215,231,246):Color.FromArgb(181,193,218),isActive?1.25:1.0);
                     }
@@ -120,6 +121,8 @@ namespace SeerPin
                     string exp=Environment.GetEnvironmentVariable("SEERPIN_TEST_TURN_EXPECT");
                     int want=string.IsNullOrEmpty(exp)?6:int.Parse(exp);
                     check(got==want,"real screenshot turn count expected "+want+" got "+got);
+                    Rectangle faceBar,hpBar;
+                    check(Battle.GetRegions(shot,new Profile(),out faceBar,out hpBar) && Battle.ReadBar(shot,hpBar)==Vital.Filled,"real screenshot opponent gauge reads Filled");
                     Console.WriteLine("Real turn screenshot count: "+got+" (expected "+want+")");
                 }
             }

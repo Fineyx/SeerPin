@@ -7,8 +7,8 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyProduct("SeerPin")]
-[assembly: AssemblyVersion("1.3.5.0")]
-[assembly: AssemblyFileVersion("1.3.5.0")]
+[assembly: AssemblyVersion("1.3.6.0")]
+[assembly: AssemblyFileVersion("1.3.6.0")]
 #if UNINSTALL
 [assembly: AssemblyTitle("卸载巅峰阵容钉")]
 #else
