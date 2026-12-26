@@ -201,6 +201,7 @@ namespace SeerPin
             Check(t.Count==1 && t.Dead[0] && t.Current==-1,"sustained death for slot 1 only");
             for (int i=0;i<4;i++) t.Observe(live,3750+i*150);
             Check(t.Count==0 && t.Current==0,"recovery");
+            Check(t.ReviveCount[0]==1,"revival counted after death");
             t.Toggle(0);
             for (int i=0;i<5;i++) t.Observe(live,4400+i*150);
             Check(t.Dead[0] && t.Manual[0],"manual mark protected");
@@ -238,6 +239,7 @@ namespace SeerPin
             Check(t.Dead[3],"one live frame after attributed KO still grey");
             t.Observe(Pet(3,Vital.Filled),1200);
             Check(!t.Dead[3] && t.Count==0,"attributed KO clears on in-place revive");
+            Check(t.ReviveCount[3]==1,"attributed KO revival counted");
             t.Reset();
             t.Observe(live,0,6); t.Observe(live,150,6);
             t.Observe(zero,300,6); t.Observe(other,450,5); t.Observe(other,600,5);
@@ -247,6 +249,19 @@ namespace SeerPin
             t.Observe(zero,300,6);
             t.Observe(live,450,6);
             Check(t.Count==0 && t.Current==0,"refilled bar cancels pending death");
+            t.Reset();
+            t.Observe(live,0,5); t.Observe(live,150,5);
+            Check(t.Remaining==5,"confirmed remaining count exposed");
+            int reviveVersion=t.ReviveVersion;
+            t.Observe(live,300,6); t.Observe(live,450,6);
+            Check(t.Remaining==6 && t.ReviveVersion==reviveVersion+1,"count rise exposes revival event");
+            t.Reset();
+            t.Observe(live,0,6); t.Observe(live,150,6);
+            t.Toggle(2);
+            t.HintCurrent(2,200);
+            Check(t.Current==2 && !t.Dead[2] && !t.Manual[2],"manual current hint clears death");
+            t.Observe(gone,300,6); t.Observe(gone,450,5); t.Observe(gone,600,5);
+            Check(t.Dead[2] && t.Count==1,"manual current hint attributes icon drop");
 
             // A fainted portrait that stops matching while the gauge stays empty.
             Reading blind=new Reading { Face=new Match { Index=-1 }, Bar=Vital.Empty, Health=Vital.Unknown };

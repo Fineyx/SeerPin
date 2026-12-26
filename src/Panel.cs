@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Text;
 using System.Windows.Forms;
 
 namespace SeerPin
@@ -12,6 +13,7 @@ namespace SeerPin
         static readonly Color ActiveColor=Color.FromArgb(82,236,175);
         static readonly Color SeenColor=Color.FromArgb(255,196,72);
         static readonly Color DeadColor=Color.FromArgb(255,123,130);
+        static readonly Color ReviveColor=Color.FromArgb(191,151,255);
         int CardHeight {get {return (int)Math.Round(WidthPerCard*158/128.0);}}
         int InfoBar { get { return infoName!=null ? 38 : 0; } }
         Rectangle InfoStrip() { return new Rectangle(Pad,Header,ClientSize.Width-2*Pad,32); }
@@ -104,7 +106,13 @@ namespace SeerPin
             }
             if(hit<12)
             {
-                tracker.Toggle(hit); until=0; Invalidate(); return;
+                if((Control.ModifierKeys & Keys.Shift)!=0)
+                {
+                    tracker.HintCurrent(hit,Now);
+                    Notify("已指定 "+(hit+1)+" 号位为当前出战",2200);
+                }
+                else { tracker.Toggle(hit); until=0; Invalidate(); }
+                return;
             }
             switch(hit)
             {
@@ -126,6 +134,61 @@ namespace SeerPin
                 Notify("已复制米米号  "+infoDigits,2600);
             }
             catch(Exception) { Notify("复制失败，请稍后重试",2600); }
+        }
+        private string SummaryText()
+        {
+            var sb=new StringBuilder("SeerPin 对局摘要");
+            if(infoDigits.Length>0) sb.AppendLine().Append("米米号: ").Append(infoDigits);
+            if(board==null) return sb.ToString();
+            sb.AppendLine().Append("候选 ").Append(board.Total)
+                .Append(" · 禁用 ").Append(board.Bans)
+                .Append(" · 登场 ").Append(tracker.SeenCount)
+                .Append(" · 阵亡 ").Append(tracker.Count);
+            if(tracker.Remaining>=1) sb.Append(" · 剩余 ").Append(tracker.Remaining);
+            for(int i=0;i<12;i++)
+            {
+                Card c=board.Cards[i];
+                if(!c.Present) continue;
+                sb.AppendLine().Append(i+1).Append("号: ");
+                if(c.Banned) sb.Append("禁用");
+                else if(tracker.Dead[i]) sb.Append(tracker.Manual[i]?"阵亡(手动)":"阵亡");
+                else if(i==tracker.Current) sb.Append("当前出战");
+                else sb.Append("未阵亡");
+                if(tracker.Appearances[i]>0) sb.Append(" · 登场").Append(tracker.Appearances[i]).Append("次");
+                if(tracker.ReviveCount[i]>0) sb.Append(" · 复活").Append(tracker.ReviveCount[i]).Append("次");
+            }
+            return sb.ToString();
+        }
+        private void CopySummary()
+        {
+            if(board==null && infoDigits.Length==0) { Notify("暂无可复制的对局摘要",2600); return; }
+            try { Clipboard.SetText(SummaryText()); Notify("已复制对局摘要",2600); }
+            catch(Exception) { Notify("复制失败，请稍后重试",2600); }
+        }
+        private string DiagnosticsText()
+        {
+            var sb=new StringBuilder();
+            sb.AppendLine("SeerPin "+Application.ProductVersion);
+            sb.AppendLine("状态: "+status);
+            sb.AppendLine("诊断: "+diagnosis);
+            sb.AppendLine("取景: "+(mode.Length>0?mode:"无"));
+            Rectangle client=source.ClientBounds;
+            sb.AppendLine("游戏区域: "+(client.IsEmpty?"未知":client.ToString()));
+            sb.AppendLine("窗口: "+ClientSize.Width+"x"+ClientSize.Height+"  透明度: "+profile.OpacityPercent+"%");
+            sb.AppendLine("BP: "+(board==null?"未钉住":"候选 "+board.Total+" / 禁用 "+board.Bans));
+            sb.AppendLine("追踪: "+tracker.DebugState+" 剩余="+tracker.Remaining);
+            sb.AppendLine("配置: "+Profile.PathName);
+            sb.AppendLine("日志: "+(Trace.Enabled?Trace.Path:"未开启（"+Trace.DefaultPath+"）"));
+            return sb.ToString();
+        }
+        private void CopyDiagnostics()
+        {
+            try { Clipboard.SetText(DiagnosticsText()); Notify("已复制诊断信息",2600); }
+            catch(Exception) { Notify("复制失败，请稍后重试",2600); }
+        }
+        private void ShowDiagnostics()
+        {
+            MessageBox.Show(this,DiagnosticsText(),"识别诊断",MessageBoxButtons.OK,MessageBoxIcon.Information);
         }
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -158,8 +221,10 @@ namespace SeerPin
             DrawActions(g);
             if(infoName!=null) DrawInfo(g);
             bool notifying=until>Now;
+            bool remaining=tracker.Remaining>=1;
             string message=notifying?notice:demo?(w<315?"示例  ·  点 ▶ 返回":"示例  ·  点 ▶ 返回自动识别"):paused?"已暂停":status;
             if(!notifying && passThrough && w<326) message="穿透  ·  Ctrl+Alt+L";
+            if(!notifying && !demo && !paused && remaining && w<320) message="剩余 "+tracker.Remaining+" · "+message;
             Color indicator=paused?Theme.Gold:mode.Length==0?Theme.Sub:Theme.Accent;
             if(board==null)
             {
@@ -176,12 +241,21 @@ namespace SeerPin
             }
             for(int i=0;i<12;i++) PaintCard(g,i);
             Theme.Round(g,new Rectangle(13,h-25,8,8),indicator,4);
-            int stats=notifying?0:106;
+            int stats=notifying?0:(remaining && w>=320?158:106);
             Theme.Text(g,message,new Rectangle(28,h-38,w-39-stats,34),Theme.Sub,12);
             if(stats>0)
             {
-                Theme.Text(g,"禁用 "+board.Bans,new Rectangle(w-117,h-38,51,34),Theme.Light,12,true,true);
-                Theme.Text(g,"阵亡 "+tracker.Count,new Rectangle(w-62,h-38,51,34),tracker.Count>0?DeadColor:Theme.Light,12,true,true);
+                if(remaining && w>=320)
+                {
+                    Theme.Text(g,"剩余 "+tracker.Remaining,new Rectangle(w-169,h-38,52,34),Theme.Accent,12,true,true);
+                    Theme.Text(g,"禁用 "+board.Bans,new Rectangle(w-116,h-38,52,34),Theme.Light,12,true,true);
+                    Theme.Text(g,"阵亡 "+tracker.Count,new Rectangle(w-63,h-38,52,34),tracker.Count>0?DeadColor:Theme.Light,12,true,true);
+                }
+                else
+                {
+                    Theme.Text(g,"禁用 "+board.Bans,new Rectangle(w-117,h-38,51,34),Theme.Light,12,true,true);
+                    Theme.Text(g,"阵亡 "+tracker.Count,new Rectangle(w-62,h-38,51,34),tracker.Count>0?DeadColor:Theme.Light,12,true,true);
+                }
             }
         }
         // The opponent card: the cropped nickname on the left and either the
@@ -298,6 +372,15 @@ namespace SeerPin
                     int height=box.Width<70?17:19;
                     Theme.Round(g,new Rectangle(box.X-2,box.Y-2,width+2,height+2),accent,5);
                     Theme.Text(g,label,new Rectangle(box.X,box.Y,width,height),Theme.Base,12,false,true);
+                }
+                if(tracker.ReviveCount[i]>0)
+                {
+                    int r=tracker.ReviveCount[i];
+                    int rw=r<10?22:r<100?28:34;
+                    int rh=box.Width<70?17:19;
+                    Rectangle badge=new Rectangle(box.Right-rw-2,box.Y+2,rw,rh);
+                    Theme.Round(g,badge,ReviveColor,5);
+                    Theme.Text(g,"复"+r,badge,Theme.Base,11,true,true);
                 }
                 g.Restore(state);
                 using(Pen p=new Pen(hover==i?Theme.Light:frameColor,hover==i?Math.Max(2.2f,frameWidth):frameWidth))

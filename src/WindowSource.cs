@@ -25,8 +25,16 @@ namespace SeerPin
         private readonly uint ownPid = GetCurrentProcessId();
         private readonly Stopwatch failedPrint = new Stopwatch();
         private readonly Stopwatch lastSearch = new Stopwatch();
+        private readonly object gate = new object();
+        private Bitmap buffer;
+        private Graphics canvas;
 
-        internal Bitmap Grab(out string status)
+        internal Bitmap Grab(out string status, bool detach)
+        {
+            lock (gate) return GrabCore(out status, detach);
+        }
+
+        private Bitmap GrabCore(out string status, bool detach)
         {
             status = "等待赛尔号窗口";
             ScreenFallback = false;
@@ -56,16 +64,13 @@ namespace SeerPin
                 }
 
                 // GDI can leave the high byte at zero. Treat it as padding, not alpha.
-                frame = new Bitmap(area.Width, area.Height, PixelFormat.Format32bppRgb);
+                frame = EnsureFrame(area.Width, area.Height);
                 bool ready = false;
                 if (!forceScreen && (!failedPrint.IsRunning || failedPrint.ElapsedMilliseconds >= 2000))
                 {
-                    using (Graphics g = Graphics.FromImage(frame))
-                    {
-                        IntPtr dc = g.GetHdc();
-                        try { ready = PrintWindow(game, dc, PW_CLIENTONLY | PW_RENDERFULLCONTENT); }
-                        finally { g.ReleaseHdc(dc); }
-                    }
+                    IntPtr dc = canvas.GetHdc();
+                    try { ready = PrintWindow(game, dc, PW_CLIENTONLY | PW_RENDERFULLCONTENT); }
+                    finally { canvas.ReleaseHdc(dc); }
                     ready = ready && HasPicture(frame);
                     if (ready) failedPrint.Reset();
                     else failedPrint.Restart();
@@ -86,16 +91,28 @@ namespace SeerPin
                     return null;
                 }
                 status = ScreenFallback ? "前台取景" : "窗口取景";
-                Bitmap result = frame;
-                frame = null;
-                return result;
+                if (detach)
+                    return buffer.Clone(new Rectangle(0, 0, buffer.Width, buffer.Height), PixelFormat.Format32bppRgb);
+                return frame;
             }
             catch (Win32Exception) { status = "无法读取游戏画面"; }
             catch (ExternalException) { status = "游戏画面暂不可用"; }
             catch (ArgumentException) { status = "等待游戏画面恢复"; }
             catch (InvalidOperationException) { status = "等待游戏窗口恢复"; }
-            finally { if (frame != null) frame.Dispose(); }
             return null;
+        }
+
+        private Bitmap EnsureFrame(int width, int height)
+        {
+            if (buffer == null || buffer.Width != width || buffer.Height != height)
+            {
+                if (canvas != null) canvas.Dispose();
+                if (buffer != null) buffer.Dispose();
+                buffer = new Bitmap(width, height, PixelFormat.Format32bppRgb);
+                canvas = Graphics.FromImage(buffer);
+            }
+            canvas.Clear(Color.Black);
+            return buffer;
         }
 
         private void FindGame()
@@ -181,12 +198,9 @@ namespace SeerPin
             // and mask our own panel at both positions if the user moved it.
             List<Rectangle> masks = new List<Rectangle>();
             if (!CheckForeground(area, masks, out status)) return false;
-            using (Graphics g = Graphics.FromImage(frame))
-            {
-                g.CopyFromScreen(area.Location, Point.Empty, area.Size, CopyPixelOperation.SourceCopy);
-                if (!CheckForeground(area, masks, out status)) return false;
-                foreach (Rectangle mask in masks) g.FillRectangle(Brushes.Black, mask);
-            }
+            canvas.CopyFromScreen(area.Location, Point.Empty, area.Size, CopyPixelOperation.SourceCopy);
+            if (!CheckForeground(area, masks, out status)) return false;
+            foreach (Rectangle mask in masks) canvas.FillRectangle(Brushes.Black, mask);
             if (HasPicture(frame)) return true;
             status = "画面为空，请用窗口模式";
             return false;
@@ -227,7 +241,15 @@ namespace SeerPin
             return GetCloakFlags(h, DWMWA_CLOAKED, out flags, 4) == 0 && flags != 0;
         }
 
-        public void Dispose() { disposed = true; }
+        public void Dispose()
+        {
+            disposed = true;
+            lock (gate)
+            {
+                if (canvas != null) { canvas.Dispose(); canvas = null; }
+                if (buffer != null) { buffer.Dispose(); buffer = null; }
+            }
+        }
 
         private const uint PW_CLIENTONLY = 1, PW_RENDERFULLCONTENT = 2;
         private const int DWMWA_EXTENDED_FRAME_BOUNDS = 9, DWMWA_CLOAKED = 14;

@@ -55,98 +55,132 @@ namespace SeerPin
             return sum;
         }
 
+        private static int cacheW, cacheH, cacheY, cacheScore;
+        private static double cacheInner, cachePitch;
+
         internal static bool Locate(Bitmap frame,out Rectangle[] icons)
         {
             icons=new Rectangle[0];
             if(frame==null || frame.Width<480 || frame.Height<240) return false;
-            double scale=frame.Height/BaseH;
-            int baseY=(int)Math.Round(BaseY*scale);
-            double basePitch=BasePitch*scale, baseInner=BaseInner*scale;
             PixelFormat format=Image.GetPixelFormatSize(frame.PixelFormat)==32 ? frame.PixelFormat : PixelFormat.Format32bppRgb;
             BitmapData data=frame.LockBits(new Rectangle(0,0,frame.Width,frame.Height),ImageLockMode.ReadOnly,format);
             try
             {
-                byte* ptr=(byte*)data.Scan0;
-                int stride=data.Stride, w=frame.Width, h=frame.Height;
-                int bestY=baseY, bestScore=0;
-                double bestInner=baseInner, bestPitch=basePitch;
-                // Coarse vertical band around the turn-counter icons (handles title bars / offsets).
-                int yStart=Math.Max(10,(int)Math.Round(BaseY*0.45*scale)), yEnd=Math.Min(h-12,(int)Math.Round(BaseY*1.70*scale));
-                for(int y=yStart;y<=yEnd;y+=3)
-                {
-                    for(int io=-3;io<=3;io++)
-                    {
-                        double inner=baseInner+io*2.0*scale;
-                        int sc=LatticeScore(ptr,stride,w,h,inner,basePitch,y,scale,true);
-                        if(sc>bestScore) { bestScore=sc; bestY=y; bestInner=inner; }
-                    }
-                }
-                // Refine pitch and inner offset around the coarse winner.
-                double coarseInner=bestInner; int coarseY=bestY;
-                for(int y=coarseY-3;y<=coarseY+3;y++)
-                {
-                    for(int io=-3;io<=3;io++)
-                    {
-                        double inner=coarseInner+io*0.8*scale;
-                        for(int pi=-3;pi<=3;pi++)
-                        {
-                            double pitch=basePitch*(1.0+pi*0.02);
-                            int sc=LatticeScore(ptr,stride,w,h,inner,pitch,y,scale,true);
-                            if(sc>bestScore) { bestScore=sc; bestY=y; bestInner=inner; bestPitch=pitch; }
-                        }
-                    }
-                }
-                // The on-field icon is always bright; menus/BP screens do not have this row.
-                // Sample max single-icon glow rather than average so a decimated team still locates.
-                var found=new Rectangle[6];
-                double cx=w*0.5;
-                int maxGlow=0;
-                double foundScale=bestPitch/BasePitch;
-                for(int k=0;k<6;k++)
-                {
-                    int nominalX=(int)Math.Round(cx+bestInner+k*bestPitch);
-                    int bestX=nominalX, bestLocal=-1;
-                    for(int dx=-3;dx<=3;dx++)
-                    {
-                        int g=IconGlow(ptr,stride,w,h,nominalX+dx,bestY,foundScale);
-                        if(g>bestLocal) { bestLocal=g; bestX=nominalX+dx; }
-                    }
-                    if(bestLocal>maxGlow) maxGlow=bestLocal;
-                    int half=(int)Math.Max(6,Math.Round(9.5*foundScale)), vhalf=(int)Math.Max(8,Math.Round(14*foundScale));
-                    found[k]=new Rectangle(bestX-half,bestY-vhalf,half*2,vhalf*2);
-                }
-                if(maxGlow<Gate(scale)) return false;
-                icons=found;
-                return true;
+                return Locate((byte*)data.Scan0,data.Stride,frame.Width,frame.Height,out icons);
             }
             finally { frame.UnlockBits(data); }
+        }
+
+        private static bool Locate(byte* ptr,int stride,int w,int h,out Rectangle[] icons)
+        {
+            icons=new Rectangle[0];
+            if(w<480 || h<240) return false;
+            double scale=h/BaseH;
+            if(cacheW==w && cacheH==h)
+            {
+                int score=LatticeScore(ptr,stride,w,h,cacheInner,cachePitch,cacheY,scale,true);
+                if(score>0 && score*4>=cacheScore*3)
+                {
+                    int glow;
+                    Rectangle[] cached=IconsAt(ptr,stride,w,h,cacheInner,cachePitch,cacheY,out glow);
+                    if(glow>=Gate(scale)) { icons=cached; return true; }
+                }
+            }
+            int baseY=(int)Math.Round(BaseY*scale);
+            double basePitch=BasePitch*scale, baseInner=BaseInner*scale;
+            int bestY=baseY, bestScore=0;
+            double bestInner=baseInner, bestPitch=basePitch;
+            // Coarse vertical band around the turn-counter icons (handles title bars / offsets).
+            int yStart=Math.Max(10,(int)Math.Round(BaseY*0.45*scale)), yEnd=Math.Min(h-12,(int)Math.Round(BaseY*1.70*scale));
+            for(int y=yStart;y<=yEnd;y+=3)
+            {
+                for(int io=-3;io<=3;io++)
+                {
+                    double inner=baseInner+io*2.0*scale;
+                    int sc=LatticeScore(ptr,stride,w,h,inner,basePitch,y,scale,true);
+                    if(sc>bestScore) { bestScore=sc; bestY=y; bestInner=inner; }
+                }
+            }
+            // Refine pitch and inner offset around the coarse winner.
+            double coarseInner=bestInner; int coarseY=bestY;
+            for(int y=coarseY-3;y<=coarseY+3;y++)
+            {
+                for(int io=-3;io<=3;io++)
+                {
+                    double inner=coarseInner+io*0.8*scale;
+                    for(int pi=-3;pi<=3;pi++)
+                    {
+                        double pitch=basePitch*(1.0+pi*0.02);
+                        int sc=LatticeScore(ptr,stride,w,h,inner,pitch,y,scale,true);
+                        if(sc>bestScore) { bestScore=sc; bestY=y; bestInner=inner; bestPitch=pitch; }
+                    }
+                }
+            }
+            int maxGlow;
+            Rectangle[] found=IconsAt(ptr,stride,w,h,bestInner,bestPitch,bestY,out maxGlow);
+            if(maxGlow<Gate(scale)) return false;
+            cacheW=w; cacheH=h; cacheY=bestY; cacheScore=bestScore;
+            cacheInner=bestInner; cachePitch=bestPitch;
+            icons=found;
+            return true;
+        }
+
+        private static Rectangle[] IconsAt(byte* data,int stride,int width,int height,
+            double inner,double pitch,int cy,out int maxGlow)
+        {
+            var found=new Rectangle[6];
+            double cx=width*0.5;
+            double foundScale=pitch/BasePitch;
+            maxGlow=0;
+            for(int k=0;k<6;k++)
+            {
+                int nominalX=(int)Math.Round(cx+inner+k*pitch);
+                int bestX=nominalX, bestLocal=-1;
+                for(int dx=-3;dx<=3;dx++)
+                {
+                    int g=IconGlow(data,stride,width,height,nominalX+dx,cy,foundScale);
+                    if(g>bestLocal) { bestLocal=g; bestX=nominalX+dx; }
+                }
+                if(bestLocal>maxGlow) maxGlow=bestLocal;
+                int half=(int)Math.Max(6,Math.Round(9.5*foundScale)), vhalf=(int)Math.Max(8,Math.Round(14*foundScale));
+                found[k]=new Rectangle(bestX-half,cy-vhalf,half*2,vhalf*2);
+            }
+            return found;
         }
 
         // Returns remaining opponent pets (1..6), or -1 when not on battle HUD.
         internal static int ReadCount(Bitmap frame)
         {
             Rectangle[] icons;
-            if(!Locate(frame,out icons)) return -1;
-            return CountFromIcons(frame,icons);
-        }
-
-        internal static int CountFromIcons(Bitmap frame,Rectangle[] icons)
-        {
-            if(frame==null || icons==null || icons.Length!=6) return -1;
-            // Use the same render scale as Locate. Deriving scale from the pitch
-            // of two boxes is noisy: a +-3 px jitter on a small 15 px pitch can
-            // inflate the gate above the brightest icon's own glow.
-            double scale=frame.Height/BaseH;
-            var scores=new int[6];
+            if(frame==null || frame.Width<480 || frame.Height<240) return -1;
             PixelFormat format=Image.GetPixelFormatSize(frame.PixelFormat)==32 ? frame.PixelFormat : PixelFormat.Format32bppRgb;
             BitmapData data=frame.LockBits(new Rectangle(0,0,frame.Width,frame.Height),ImageLockMode.ReadOnly,format);
             try
             {
                 byte* ptr=(byte*)data.Scan0;
-                for(int k=0;k<6;k++)
-                    scores[k]=IconGlow(ptr,data.Stride,frame.Width,frame.Height,icons[k].X+icons[k].Width/2,icons[k].Y+icons[k].Height/2,scale);
+                if(!Locate(ptr,data.Stride,frame.Width,frame.Height,out icons)) return -1;
+                return Count(ptr,data.Stride,frame.Width,frame.Height,icons,frame.Height/BaseH);
             }
             finally { frame.UnlockBits(data); }
+        }
+
+        internal static int CountFromIcons(Bitmap frame,Rectangle[] icons)
+        {
+            if(frame==null || icons==null || icons.Length!=6) return -1;
+            PixelFormat format=Image.GetPixelFormatSize(frame.PixelFormat)==32 ? frame.PixelFormat : PixelFormat.Format32bppRgb;
+            BitmapData data=frame.LockBits(new Rectangle(0,0,frame.Width,frame.Height),ImageLockMode.ReadOnly,format);
+            try
+            {
+                return Count((byte*)data.Scan0,data.Stride,frame.Width,frame.Height,icons,frame.Height/BaseH);
+            }
+            finally { frame.UnlockBits(data); }
+        }
+
+        private static int Count(byte* ptr,int stride,int width,int height,Rectangle[] icons,double scale)
+        {
+            var scores=new int[6];
+            for(int k=0;k<6;k++)
+                scores[k]=IconGlow(ptr,stride,width,height,icons[k].X+icons[k].Width/2,icons[k].Y+icons[k].Height/2,scale);
             // Self-normalising against the brightest icon (always the on-field icon).
             // Works whether 1 or all 6 pets remain; cap keeps an over-bright artefact harmless.
             int reference=0;

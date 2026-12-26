@@ -147,5 +147,6 @@ namespace SeerPin
             RevivalInfo info; return byName.TryGetValue(name,out info) ? info : null;
         }
         internal static int Count { get { return Table.Length; } }
+        internal static RevivalInfo[] All { get { return Table; } }
     }
 }

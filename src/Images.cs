@@ -35,6 +35,7 @@ namespace SeerPin
         public RegionBox InfoName, InfoId;
         public bool HasInfo { get { return InfoName.Valid && InfoId.Valid; } }
         public bool ForceScreen;
+        public bool FollowGame;
         public int CardWidth = 78;
         public int OpacityPercent = 100;
         public int Left = int.MinValue, Top;
@@ -44,25 +45,28 @@ namespace SeerPin
         public static readonly string PathName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SeerPin", "profile.xml");
         public static Profile Load()
         {
-            try
-            {
-                using (FileStream f = File.OpenRead(PathName))
-                {
-                    Profile p = (Profile)new XmlSerializer(typeof(Profile)).Deserialize(f);
-                    p.CardWidth = Math.Max(58, Math.Min(130, p.CardWidth));
-                    p.OpacityPercent = Math.Max(55, Math.Min(100, p.OpacityPercent));
-                    return p;
-                }
-            }
+            try { return LoadFrom(PathName); }
             catch { return new Profile(); }
         }
-        public void Save()
+        public static Profile LoadFrom(string path)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(PathName));
-            string temp = PathName + ".new";
+            using (FileStream f = File.OpenRead(path))
+            {
+                Profile p = (Profile)new XmlSerializer(typeof(Profile)).Deserialize(f);
+                p.CardWidth = Math.Max(58, Math.Min(130, p.CardWidth));
+                p.OpacityPercent = Math.Max(55, Math.Min(100, p.OpacityPercent));
+                return p;
+            }
+        }
+        public void Save() { SaveTo(PathName); }
+        public void SaveTo(string path)
+        {
+            string folder = Path.GetDirectoryName(path);
+            if (!String.IsNullOrEmpty(folder)) Directory.CreateDirectory(folder);
+            string temp = path + ".new";
             using (FileStream f = File.Create(temp)) new XmlSerializer(typeof(Profile)).Serialize(f,this);
-            if (File.Exists(PathName)) File.Replace(temp,PathName,null);
-            else File.Move(temp,PathName);
+            if (File.Exists(path)) File.Replace(temp,path,null);
+            else File.Move(temp,path);
         }
         public Profile Copy() { return (Profile)MemberwiseClone(); }
 
@@ -114,6 +118,52 @@ namespace SeerPin
                 }
             }
             return pic;
+        }
+        internal static unsafe void BpFingerprints(Bitmap frame, Rectangle grid, Profile p,
+            out ulong board, out ulong info)
+        {
+            board=0; info=0;
+            Rectangle bounds=new Rectangle(Point.Empty,frame.Size);
+            Rectangle name=Rectangle.Intersect(OpponentInfo.NameBox(p,grid,frame.Size),bounds);
+            Rectangle id=Rectangle.Intersect(OpponentInfo.IdBox(p,grid,frame.Size),bounds);
+            Rectangle area=Rectangle.Intersect(grid,bounds);
+            area=Rectangle.Union(area,name);
+            area=Rectangle.Union(area,id);
+            if(area.Width<=0 || area.Height<=0) return;
+            PixelFormat format=Image.GetPixelFormatSize(frame.PixelFormat)==32 ? frame.PixelFormat : PixelFormat.Format32bppRgb;
+            BitmapData data=frame.LockBits(area,ImageLockMode.ReadOnly,format);
+            try
+            {
+                ulong bh=14695981039346656037UL, ih=bh;
+                Rectangle card=Rectangle.Intersect(grid,bounds);
+                bh=Mix(bh,card.X); bh=Mix(bh,card.Y); bh=Mix(bh,card.Width); bh=Mix(bh,card.Height);
+                bh=HashArea(bh,data,area,card,8);
+                ih=Mix(ih,name.X); ih=Mix(ih,name.Y); ih=Mix(ih,name.Width); ih=Mix(ih,name.Height);
+                ih=Mix(ih,id.X); ih=Mix(ih,id.Y); ih=Mix(ih,id.Width); ih=Mix(ih,id.Height);
+                ih=HashArea(ih,data,area,name,4);
+                ih=HashArea(ih,data,area,id,4);
+                board=bh; info=ih;
+            }
+            finally { frame.UnlockBits(data); }
+        }
+        private static ulong Mix(ulong hash, int value)
+        {
+            return unchecked((hash ^ (uint)value) * 1099511628211UL);
+        }
+        private static unsafe ulong HashArea(ulong hash, BitmapData data, Rectangle lockArea, Rectangle area, int step)
+        {
+            area=Rectangle.Intersect(area,lockArea);
+            if(area.Width<=0 || area.Height<=0) return hash;
+            for(int y=area.Top;y<area.Bottom;y+=step)
+            {
+                byte* row=(byte*)data.Scan0+(y-lockArea.Top)*data.Stride;
+                for(int x=area.Left;x<area.Right;x+=step)
+                {
+                    byte* pixel=row+(x-lockArea.Left)*4;
+                    hash=Mix(hash,pixel[0]); hash=Mix(hash,pixel[1]); hash=Mix(hash,pixel[2]);
+                }
+            }
+            return hash;
         }
         internal static Bitmap Gray(Bitmap src)
         {

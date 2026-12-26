@@ -94,6 +94,12 @@ namespace SeerPin
                 int got=TurnIcons.ReadCount(scaled);
                 check(got==6,"turn icons scaled/offset frame expected 6 got "+got);
             }
+            // Same-size vertical movement must invalidate the cached lattice.
+            using(var shifted=Frame(1600,939,1.0,all,1,0,40))
+            {
+                int got=TurnIcons.ReadCount(shifted);
+                check(got==6,"same-size turn-icon shift invalidates cache");
+            }
             // Blank HUD / menu screen must never report a count.
             using(var blank=new Bitmap(1600,939))
             using(var g=Graphics.FromImage(blank))

@@ -42,6 +42,26 @@ namespace SeerPin
         internal static void Run(Action<bool,string> check)
         {
             var p=new Profile();
+            using(var bmp=Banner("XX","135792468"))
+            using(var changed=new Bitmap(bmp))
+            {
+                ulong board,info,board2,info2;
+                Images.BpFingerprints(bmp,Grid,p,out board,out info);
+                Images.BpFingerprints(changed,Grid,p,out board2,out info2);
+                check(board!=0 && info!=0 && board==board2 && info==info2,
+                    "BP fingerprints stable for identical frame");
+                using(var g=Graphics.FromImage(changed))
+                using(var ink=new SolidBrush(Color.Magenta))
+                {
+                    Rectangle card=Images.Card(Grid,0);
+                    g.FillRectangle(ink,card.X+20,card.Y+20,24,24);
+                    Rectangle nb=OpponentInfo.NameBox(p,Grid,changed.Size);
+                    g.FillRectangle(ink,nb.X+2,nb.Y+2,16,16);
+                }
+                Images.BpFingerprints(changed,Grid,p,out board2,out info2);
+                check(board!=board2 && info!=info2,
+                    "BP fingerprint detects card and banner changes");
+            }
             foreach(string id in new[]{"135792468","864209753","0123456789","24680","11111111"})
             {
                 using(var bmp=Banner("XX",id))

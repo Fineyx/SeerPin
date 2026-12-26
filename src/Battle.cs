@@ -105,27 +105,29 @@ namespace SeerPin
     internal sealed class DeathTracker
     {
         internal readonly bool[] Dead=new bool[12], Manual=new bool[12];
-        internal readonly int[] Appearances=new int[12];
+        internal readonly int[] Appearances=new int[12], ReviveCount=new int[12];
         internal int Current=-1;
         private int previous=-1, lastEntry=-1, liveFrames, emptyFrames;
         private long seenAt=-1, emptySince=-1;
         private bool confirmedLive;
         private int lostFrames;
         private long lostSince=-1;
-        private int stableCount=-1, meterSample=-1, meterFrames;
+        private int stableCount=-1, meterSample=-1, meterFrames, reviveVersion;
         private int pendingSlot=-1, lastLive=-1;
         private long meterSeen=-1, pendingAt=-1, decreaseAt=-1, reviveAt=-1, lastLiveAt=-1;
         private readonly long[] deadAt=new long[12];
         internal DeathTracker() { for(int i=0;i<deadAt.Length;i++) deadAt[i]=-1; }
         internal int Count { get { int total=0; foreach(bool b in Dead) if(b) ++total; return total; } }
         internal int SeenCount { get { int total=0; foreach(int n in Appearances) if(n>0) ++total; return total; } }
+        internal int Remaining { get { return stableCount; } }
+        internal int ReviveVersion { get { return reviveVersion; } }
         internal string DebugState
         {
             get
             {
                 return "cur="+Current+" dead="+Count+" pend="+pendingSlot+" last="+lastLive+
                     " stable="+stableCount+" empty="+emptyFrames+" live="+(confirmedLive?1:0)+
-                    " dec="+(decreaseAt>=0?1:0);
+                    " dec="+(decreaseAt>=0?1:0)+" rev="+(reviveAt>=0?1:0);
             }
         }
         internal void ClearDeaths()
@@ -139,6 +141,7 @@ namespace SeerPin
         {
             ClearDeaths();
             Array.Clear(Appearances,0,12);
+            Array.Clear(ReviveCount,0,12);
             lastEntry=-1;
         }
         internal void Forget()
@@ -162,6 +165,16 @@ namespace SeerPin
             Manual[index]=Dead[index];
             if (previous==index || pendingSlot==index) Forget();
         }
+        internal void HintCurrent(int index,long now)
+        {
+            if(index<0 || index>=Dead.Length) return;
+            Dead[index]=false; Manual[index]=false; deadAt[index]=-1;
+            previous=index; Current=index; confirmedLive=true;
+            lastLive=index; lastLiveAt=now; seenAt=now;
+            liveFrames=emptyFrames=lostFrames=0;
+            emptySince=lostSince=-1;
+            pendingSlot=-1; pendingAt=-1; decreaseAt=-1;
+        }
         // The optional team meter can corroborate a short empty-bar frame, even
         // when the game switches portraits immediately. It cannot select a victim.
         private void ObserveMeter(int count,long now)
@@ -180,7 +193,7 @@ namespace SeerPin
                 // A lit turn icon going out then lighting again (or total count rising)
                 // means a pet came back from being dead. Never clear the current death
                 // from this alone: the revived pet may be another backline slot.
-                if (stableCount>=1 && count==stableCount+1) reviveAt=now;
+                if (stableCount>=1 && count==stableCount+1) { reviveAt=now; reviveVersion++; }
                 stableCount=count;
             }
         }
@@ -275,6 +288,7 @@ namespace SeerPin
                 }
                 if(liveFrames>=2)
                 {
+                    if(Dead[slot]) ++ReviveCount[slot];
                     Dead[slot]=false;
                     if(lastEntry!=slot) { ++Appearances[slot]; lastEntry=slot; }
                     Current=slot; confirmedLive=true;

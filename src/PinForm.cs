@@ -23,6 +23,9 @@ namespace SeerPin
         internal Bitmap InfoName, InfoId;
         internal string InfoDigits;
         internal int InfoSig;
+        internal ulong GridFingerprint, InfoFingerprint;
+        internal bool BpUnchanged;
+        internal string Diagnosis;
         internal long Time;
         public void Dispose()
         {
@@ -45,6 +48,9 @@ namespace SeerPin
         private readonly Keys[] hotkeys={ Keys.B,Keys.G,Keys.H,Keys.U,Keys.L };
         private readonly bool[] registered=new bool[5];
         private bool passThrough;
+        private Rectangle gameBounds;
+        private string diagnosis="等待取景";
+        private readonly NotifyIcon tray=new NotifyIcon();
         private readonly WindowSource source=new WindowSource();
         private readonly Stopwatch clock=Stopwatch.StartNew();
         private readonly BpSession session=new BpSession();
@@ -59,12 +65,13 @@ namespace SeerPin
         private bool busy, paused, modal, placed, demo;
         private bool initialized, stopping;
         private Board board;
+        private ulong bpGridFingerprint, bpInfoFingerprint;
         private Request request;
         private int revision;
         private long next, nextBp, until;
         private string status="正在查找赛尔号", notice="", mode="";
         private readonly ContextMenuStrip menu=new ContextMenuStrip();
-        private ToolStripMenuItem pauseItem,screenItem,lockItem,traceItem;
+        private ToolStripMenuItem pauseItem,screenItem,followItem,lockItem,traceItem;
         private int WidthPerCard { get { return profile.CardWidth; } }
         private long Now { get { return clock.ElapsedMilliseconds; } }
 
@@ -88,6 +95,11 @@ namespace SeerPin
             source.ForceScreen=profile.ForceScreen;
             if(Environment.GetEnvironmentVariable("SEERPIN_TRACE")=="1") Trace.Set(true);
             CreateMenu();
+            tray.Icon=Icon ?? SystemIcons.Application;
+            tray.Text="巅峰阵容钉";
+            tray.ContextMenuStrip=menu;
+            tray.DoubleClick+=delegate { Show(); TopMost=true; };
+            tray.Visible=true;
             timer.Interval=45;
             timer.Tick+=delegate { TickCapture(); };
             Shown+=delegate
@@ -123,6 +135,7 @@ namespace SeerPin
         {
             stopping=true;
             timer.Stop(); timer.Dispose();
+            tray.Visible=false; tray.Dispose();
             menu.Dispose(); source.Dispose();
             for(int i=0;i<registered.Length;i++) if(registered[i]) UnregisterHotKey(Handle,i+1);
             session.Discard();
@@ -140,6 +153,116 @@ namespace SeerPin
             if(placed) { profile.Left=Left; profile.Top=Top; }
             try { profile.Save(); }
             catch { if(!stopping) Notify("设置未能保存，本次仍生效"); }
+        }
+        private void ExportProfile()
+        {
+            using(var dlg=new SaveFileDialog())
+            {
+                dlg.Title="导出设置";
+                dlg.Filter="SeerPin 设置|*.xml";
+                dlg.FileName="SeerPin-profile.xml";
+                if(dlg.ShowDialog(this)!=DialogResult.OK) return;
+                try
+                {
+                    if(placed) { profile.Left=Left; profile.Top=Top; }
+                    profile.SaveTo(dlg.FileName);
+                    Notify("设置已导出",2600);
+                }
+                catch(Exception) { Notify("设置导出失败",3200); }
+            }
+        }
+        private void ImportProfile()
+        {
+            using(var dlg=new OpenFileDialog())
+            {
+                dlg.Title="导入设置";
+                dlg.Filter="SeerPin 设置|*.xml|所有文件|*.*";
+                if(dlg.ShowDialog(this)!=DialogResult.OK) return;
+                try
+                {
+                    Profile next=Profile.LoadFrom(dlg.FileName);
+                    revision++; session.Discard(); tracker.Forget(); ClearInfo();
+                    profile=next;
+                    Opacity=profile.OpacityPercent/100.0;
+                    source.ForceScreen=profile.ForceScreen;
+                    if(profile.Left!=int.MinValue) { Location=new Point(profile.Left,profile.Top); placed=true; }
+                    else placed=false;
+                    PanelSize();
+                    Save();
+                    Notify("设置已导入",3200);
+                }
+                catch(Exception) { Notify("设置文件无效",3200); }
+            }
+        }
+        private void ResetAllSettings()
+        {
+            if(MessageBox.Show(this,"将恢复默认位置、大小、透明度、取景和所有校准设置，是否继续？",
+                "恢复默认设置",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes) return;
+            revision++; session.Discard(); tracker.Forget();
+            profile=new Profile();
+            ClearInfo();
+            Opacity=1.0; source.ForceScreen=false; placed=false;
+            Location=new Point(Screen.PrimaryScreen.WorkingArea.Right-360,Screen.PrimaryScreen.WorkingArea.Top+75);
+            PanelSize();
+            Save();
+            Notify("已恢复默认设置",3200);
+        }
+        private void ShowRevivalReference()
+        {
+            using(var dlg=new Form())
+            {
+                dlg.Text="复活/免死资料";
+                dlg.StartPosition=FormStartPosition.CenterParent;
+                dlg.ClientSize=new Size(460,440);
+                dlg.MinimumSize=new Size(380,340);
+                dlg.BackColor=Theme.Base;
+                dlg.ForeColor=Theme.Light;
+                dlg.Font=Theme.Typeface(14);
+                dlg.MaximizeBox=false;
+                var tip=new Label {
+                    Text="离线参考：仅说明精灵可能具有的能力，不代表本局实际发生。",
+                    Bounds=new Rectangle(16,12,428,38), ForeColor=Theme.Sub };
+                var filter=new TextBox {
+                    Bounds=new Rectangle(16,54,428,28), BackColor=Theme.Panel,
+                    ForeColor=Theme.Light, BorderStyle=BorderStyle.FixedSingle };
+                var list=new ListBox {
+                    Bounds=new Rectangle(16,90,428,334), BackColor=Theme.Panel,
+                    ForeColor=Theme.Light, BorderStyle=BorderStyle.None, IntegralHeight=false,
+                    Anchor=AnchorStyles.Top|AnchorStyles.Bottom|AnchorStyles.Left|AnchorStyles.Right };
+                Action refresh=delegate
+                {
+                    string q=filter.Text.Trim();
+                    list.BeginUpdate();
+                    try
+                    {
+                        list.Items.Clear();
+                        foreach(RevivalInfo info in RevivalData.All)
+                        {
+                            string flags=RevivalFlagsText(info.Flags);
+                            string text=info.Name+"  #"+info.Id+"  "+flags+
+                                (info.Hint.Length>0?"  ·  "+info.Hint:"");
+                            if(q.Length==0 || text.IndexOf(q,StringComparison.OrdinalIgnoreCase)>=0)
+                                list.Items.Add(text);
+                        }
+                    }
+                    finally { list.EndUpdate(); }
+                };
+                filter.TextChanged+=delegate { refresh(); };
+                dlg.Controls.AddRange(new Control[]{tip,filter,list});
+                refresh();
+                dlg.ShowDialog(this);
+            }
+        }
+        private static string RevivalFlagsText(RevivalFlags flags)
+        {
+            if(flags==RevivalFlags.None) return "无特殊复活标记";
+            string s="";
+            if((flags&RevivalFlags.SelfRevive)!=0) s+="自我复活 ";
+            if((flags&RevivalFlags.AllyRevive)!=0) s+="复活队友 ";
+            if((flags&RevivalFlags.Undying)!=0) s+="免死锁血 ";
+            if((flags&RevivalFlags.MultiLife)!=0) s+="双命/召唤 ";
+            if((flags&RevivalFlags.SelfErase)!=0) s+="自我消失 ";
+            return s.Trim();
         }
         private void Notify(string message,int ms=3200)
         {
@@ -186,40 +309,67 @@ namespace SeerPin
             busy=true; request=Request.Watch;
             int generation=revision;
             Board current=board;
+            ulong seenGrid=bpGridFingerprint, seenInfo=bpInfoFingerprint;
             Profile snapshot=profile.Copy();
             bool scan=now>=nextBp || current==null;
             if(scan) nextBp=now+460;
-            bool read=current!=null && !session.InBp(now);
+            bool inBp=session.InBp(now);
+            bool read=current!=null && !inBp;
+            bool allowSkip=current!=null && inBp;
             next=now+(read?115:305);
             ThreadPool.QueueUserWorkItem(delegate
             {
                 var obs=new Observation { Request=action };
                 try
                 {
-                    obs.Frame=source.Grab(out obs.Status);
-                    obs.Captured=obs.Frame!=null;
+                    bool detach=action!=Request.Watch;
+                    Bitmap frame=source.Grab(out obs.Status,detach);
+                    obs.Frame=detach?frame:null;
+                    obs.Captured=frame!=null;
                     obs.Client=source.ClientBounds;
                     obs.Time=Now;
-                    if(obs.Frame!=null && action==Request.Watch)
+                    if(frame!=null && action==Request.Watch)
                     {
-                        Rectangle grid=scan?snapshot.Locate(obs.Frame):Rectangle.Empty;
+                        Rectangle grid=scan?snapshot.Locate(frame):Rectangle.Empty;
                         if (!grid.IsEmpty)
                         {
-                            obs.Candidate=new Board(obs.Frame,grid);
-                            OpponentInfo.Capture(obs.Frame,snapshot,grid,
-                                out obs.InfoName,out obs.InfoId,out obs.InfoDigits,out obs.InfoSig);
+                            ulong gridFp,infoFp;
+                            Images.BpFingerprints(frame,grid,snapshot,out gridFp,out infoFp);
+                            obs.GridFingerprint=gridFp;
+                            obs.InfoFingerprint=infoFp;
+                            bool rebuildBoard=current==null || !allowSkip || gridFp!=seenGrid;
+                            bool rebuildInfo=rebuildBoard || infoFp!=seenInfo;
+                            obs.BpUnchanged=!rebuildBoard;
+                            if(rebuildBoard)
+                            {
+                                obs.Candidate=new Board(frame,grid);
+                                obs.Diagnosis="BP 网格 "+grid+"，候选 "+obs.Candidate.Total+"，禁用 "+obs.Candidate.Bans;
+                            }
+                            else obs.Diagnosis="BP 画面未变化（网格 "+grid+"）";
+                            if(rebuildInfo)
+                            {
+                                OpponentInfo.Capture(frame,snapshot,grid,
+                                    out obs.InfoName,out obs.InfoId,out obs.InfoDigits,out obs.InfoSig);
+                                obs.Diagnosis+=obs.InfoName!=null?"，对方信息已截取":"，对方信息未出现";
+                            }
                         }
-                        else if(read)
+                        else
                         {
-                            obs.Reading=Battle.Read(obs.Frame,current,snapshot);
-                            // Automatic remaining-pet count from the turn-counter icons;
-                            // a manually calibrated meter is only a fallback.
-                            obs.Remaining=TurnIcons.ReadCount(obs.Frame);
-                            if(obs.Remaining<0 && snapshot.HasTeam)
-                                obs.Remaining=TeamMeter.Read(obs.Frame,snapshot.Team.Fit(obs.Frame.Size),snapshot.TeamBaseline);
-                            obs.Measured=true;
+                            obs.Diagnosis=scan?"未定位到 BP 网格（检查己方/对方标记、右侧 4×3 卡片和遮挡）":"等待下次 BP 扫描";
+                            if(read)
+                            {
+                                obs.Reading=Battle.Read(frame,current,snapshot);
+                                // Automatic remaining-pet count from the turn-counter icons;
+                                // a manually calibrated meter is only a fallback.
+                                obs.Remaining=TurnIcons.ReadCount(frame);
+                                if(obs.Remaining<0 && snapshot.HasTeam)
+                                    obs.Remaining=TeamMeter.Read(frame,snapshot.Team.Fit(frame.Size),snapshot.TeamBaseline);
+                                obs.Measured=true;
+                                string remain=obs.Remaining>=1?obs.Remaining.ToString():"未知";
+                                obs.Diagnosis="战斗：头像 "+(obs.Reading.Face.Confident?"#"+(obs.Reading.Face.Index+1)+" "+obs.Reading.Face.Best.ToString("0.00"):"不确定")+
+                                    "，血条 "+obs.Reading.Bar+"，剩余 "+remain;
+                            }
                         }
-                        obs.Frame.Dispose(); obs.Frame=null;
                     }
                 }
                 catch(Exception)
@@ -242,13 +392,20 @@ namespace SeerPin
         }
         private void ProcessObservation(Observation obs)
         {
-            if (!obs.Client.IsEmpty && !placed) PlaceNear(obs.Client);
+            if(!obs.Client.IsEmpty && (gameBounds.IsEmpty || obs.Client!=gameBounds))
+            {
+                gameBounds=obs.Client;
+                if(!placed || profile.FollowGame) PlaceNear(obs.Client);
+            }
             int before=tracker.Current, dead=tracker.Count;
             string previous=status;
             bool gotFrame=obs.Captured;
             mode=gotFrame?obs.Status:"";
+            if(!gotFrame) diagnosis=obs.Status;
+            else if(!String.IsNullOrEmpty(obs.Diagnosis)) diagnosis=obs.Diagnosis;
             if(obs.Request!=Request.Watch)
             {
+                diagnosis="手动操作："+obs.Status;
                 if(obs.Frame==null) Notify(obs.Status+"，请回游戏按快捷键",4200);
                 else HandleFrame(obs.Frame,obs.Request);
                 return;
@@ -259,30 +416,43 @@ namespace SeerPin
                 tracker.Forget(); session.Discard();
                 next=Now+540;
             }
-            else if(obs.Candidate!=null)
+            else if(obs.Candidate!=null || obs.BpUnchanged)
             {
-                bool fresh;
-                Board candidate=obs.Candidate; obs.Candidate=null;
-                if(session.Accept(candidate,board,obs.Time,out fresh))
+                if(obs.BpUnchanged) session.Pinned(obs.Time);
+                if(obs.Candidate!=null)
                 {
-                    SetBoard(candidate,fresh);
-                    if(fresh) ClearInfo();
+                    bool fresh;
+                    Board candidate=obs.Candidate; obs.Candidate=null;
+                    if(session.Accept(candidate,board,obs.Time,out fresh))
+                    {
+                        bpGridFingerprint=obs.GridFingerprint;
+                        SetBoard(candidate,fresh);
+                        if(fresh) ClearInfo();
+                    }
                 }
                 // The banner can load after the lineup is already pinned, so the
                 // opponent card is refreshed on every BP scan until it settles.
+                if(obs.InfoFingerprint!=0) bpInfoFingerprint=obs.InfoFingerprint;
                 if(obs.InfoName!=null && obs.InfoSig!=infoSig) SetInfo(obs);
                 status=board==null?"正在确认 BP":"已钉住对方阵容";
             }
             else if(obs.Measured)
             {
+                int reviveBefore=tracker.ReviveVersion;
                 tracker.Observe(obs.Reading,obs.Time,obs.Remaining);
+                if(tracker.ReviveVersion!=reviveBefore) Notify("检测到对方复活",3200);
                 if(Trace.Enabled)
                     Trace.Write("OBS t="+obs.Time+" face="+obs.Reading.Face.Index+
                         " best="+obs.Reading.Face.Best.ToString("0.00")+
                         " health="+obs.Reading.Health+" bar="+obs.Reading.Bar+
                         " remain="+obs.Remaining+" "+tracker.DebugState);
-                if(tracker.Current>=0) status=(tracker.Current+1)+" 号位 · 第 "+tracker.Appearances[tracker.Current]+" 次";
+                if(tracker.Current>=0)
+                {
+                    int count=tracker.Appearances[tracker.Current];
+                    status=(tracker.Current+1)+" 号位"+(count>0?" · 第 "+count+" 次":"");
+                }
                 else if(obs.Reading.Face.Confident && obs.Reading.Health==Vital.Unknown) status="请核对血条位置";
+                else if(!obs.Reading.Face.Confident) status="Shift+点卡片指定出战";
                 else status="等待对方出战";
             }
             else status=board==null?"等待进入 BP":"已钉住对方阵容";
@@ -309,6 +479,7 @@ namespace SeerPin
         }
         private void ClearInfo()
         {
+            bpInfoFingerprint=0;
             if(infoName==null && infoId==null && infoDigits.Length==0 && infoSig==0) return;
             if(infoName!=null) infoName.Dispose();
             if(infoId!=null) infoId.Dispose();
@@ -319,6 +490,7 @@ namespace SeerPin
         {
             if(demo) { EndDemo(); return; }
             session.Discard(); SetBoard(null,true); ClearInfo();
+            bpGridFingerprint=bpInfoFingerprint=0;
             status="等待进入 BP";
             next=nextBp=0;
         }
@@ -421,6 +593,7 @@ namespace SeerPin
                 if(demo) EndDemo();
                 session.Pinned(Now);
                 SetBoard(value,true);
+                bpGridFingerprint=bpInfoFingerprint=0;
                 status="已钉住对方阵容";
                 Notify("已钉住  ·  "+value.Total+" 格，禁用 "+value.Bans);
             }
@@ -464,10 +637,19 @@ namespace SeerPin
                 session.Discard(); tracker.Forget(); ClearInfo();
                 Save(); Notify("已恢复默认识别区域");
             });
+            Item("导出设置…",ExportProfile);
+            Item("导入设置…",ImportProfile);
+            Item("恢复全部默认设置…",ResetAllSettings);
+            Item("复活/免死资料…",ShowRevivalReference);
             screenItem=Item("强制前台取景",delegate {
                 source.ForceScreen=profile.ForceScreen=!profile.ForceScreen;
                 revision++; tracker.Forget(); Save();
                 Notify(profile.ForceScreen?"仅在游戏前台取景":"已启用自动取景");
+            });
+            followItem=Item("跟随游戏窗口",delegate {
+                profile.FollowGame=!profile.FollowGame;
+                if(profile.FollowGame && !gameBounds.IsEmpty) PlaceNear(gameBounds);
+                Save(); Notify(profile.FollowGame?"已开启跟随游戏窗口":"已关闭跟随游戏窗口");
             });
             menu.Items.Add(new ToolStripSeparator());
             lockItem=Item("鼠标穿透",TogglePassThrough,"Ctrl+Alt+L");
@@ -488,21 +670,24 @@ namespace SeerPin
             Item("放大面板",delegate { ResizeCards(8); },"滚轮 ↑");
             Item("缩小面板",delegate { ResizeCards(-8); },"滚轮 ↓");
             Item("清除阵亡标记",delegate {tracker.ClearDeaths(); Invalidate();});
+            Item("查看识别诊断",ShowDiagnostics);
+            Item("复制对局摘要",CopySummary);
+            Item("复制诊断信息",CopyDiagnostics);
             traceItem=Item("开启阵亡识别诊断日志",delegate {
                 bool next=!Trace.Enabled;
                 Trace.Set(next);
                 Notify(next?"诊断日志已写入 "+Trace.Path:"诊断日志已关闭",4200);
             });
             var clearItem=Item("清空阵容",ClearBoard);
-            Item("隐藏或显示面板",delegate { Hide(); },"Ctrl+Alt+U").Name="hide";
+            Item("隐藏或显示面板",delegate { if(Visible) Hide(); else { Show(); TopMost=true; } },"Ctrl+Alt+U").Name="hide";
             Item("退出",Close);
             menu.Opening+=delegate {
                 pauseItem.Text=demo?"结束示例，返回原面板":paused?"继续自动识别":"暂停自动识别";
                 demoItem.Enabled=clearItem.Enabled=!demo;
                 teamItem.Text="剩余精灵数量辅助"+(profile.HasTeam?"  ·  自动+手动兜底":"  ·  自动");
-                menu.Items["hide"].Enabled=registered[3];
                 lockItem.Enabled=registered[4];
                 screenItem.Text=profile.ForceScreen?"✓  强制前台取景":"强制前台取景";
+                followItem.Text=profile.FollowGame?"✓  跟随游戏窗口":"跟随游戏窗口";
                 traceItem.Text=Trace.Enabled?"✓  关闭阵亡识别诊断日志":"开启阵亡识别诊断日志";
             };
         }
