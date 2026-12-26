@@ -41,7 +41,7 @@ namespace SeerPin.Installer
     // Only these three fixed filenames can be changed. The user profile lives elsewhere.
     internal sealed class Package
     {
-        internal const string Title="巅峰阵容钉", Version="1.3.9";
+        internal const string Title="巅峰阵容钉", Version="1.4.0";
         internal const string App=Title+".exe", Helper="SeerPin.Uninstall.exe";
         private const string Receipt="SeerPin.receipt";
         private const string Key=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\SeerPin";
